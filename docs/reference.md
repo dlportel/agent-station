@@ -329,11 +329,13 @@ answers most reliably first, or keep each machine's `stations` to the stations i
 The guard keeps agents off every configured station, matching the artifact by its id across its
 URL and its `aliases`:
 
-- an `ArtifactData` write to a station is refused, except the coordination session's own writes
+- a database write to a station (`ArtifactData`, or `db_write` and the other writing tools of the
+  claude-artifacts server, which newer apps have instead) is refused, except the coordination session's own writes
   to orders and `config/departments`, which ask the user;
-- republishing or deleting a station page with the `Artifact` tool is refused, except the
+- republishing or deleting a station page (the `Artifact` tool, or the server's `publish_files`,
+  `publish_version` and `artifact_delete`) is refused, except the
   coordination session on its own station, which asks the user;
-- an `ArtifactData` write the guard cannot place asks the user instead of passing: a URL that
+- a database write the guard cannot place asks the user instead of passing: a URL that
   names no artifact it can read, or a `claude.ai/code/artifact/<uuid>` URL while some station has
   not answered yet (its aliases are still unknown);
 - a message from a station session straight to another Claude Code session of the app

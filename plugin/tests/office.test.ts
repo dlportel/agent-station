@@ -1,5 +1,6 @@
 import { test, expect, mock } from 'claude-code/testing'
 import { isBranchName, isDirectSessionMessage, issueRepoOf, stationFromConfig, stationMap } from '../hooks/station'
+import { artifactsReplyText, parseDocs, parseVersion } from '../hooks/office'
 
 const OFFICE = 'https://claude.ai/artifact/test-station'
 const options = { stations: OFFICE }
@@ -28,6 +29,7 @@ const REMOTES: Record<string, string> = {
 
 // The station answers config/departments; every other call goes to `handle`.
 function stubStation(on: any, handle: (e: any) => any = () => ({ result: { text: 'The document is now at version 1.' } })) {
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       return { result: { text: `1 document\n${JSON.stringify({ id: 'departments', data: STATION, version: 1 })}` } } as any
@@ -36,7 +38,20 @@ function stubStation(on: any, handle: (e: any) => any = () => ({ result: { text:
   })
 }
 
+// An app without the claude-artifacts server, as older ones are: its tools are
+// not there, and the engine falls back to ArtifactData.
+const hasArtifactsServer = new WeakSet<object>()
+const isOldAppStubbed = new WeakSet<object>()
+function withoutArtifactsServer(on: any) {
+  if (isOldAppStubbed.has(on)) return
+  isOldAppStubbed.add(on)
+  on('tool.call', (_$: any, e: any, next: any) => /^mcp__claude-artifacts__/.test(String(e?.tool)) && !hasArtifactsServer.has(on)
+    ? ({ result: { content: [{ type: 'text', text: `$.tool.call: no tool named "${e.tool}" in this session.` }], isError: true } }) as any
+    : next(e))
+}
+
 function stubSession(on: any, id: string, cwd = 'C:/work/legal', env: Record<string, string> = { COMPUTERNAME: 'TESTPC' }, statuses: Array<string | undefined> = []) {
+  withoutArtifactsServer(on)
   mock.env(on, env)
   on('session.cwd' as any, () => ({ value: cwd }))
   on('session.id' as any, () => ({ value: id }))
@@ -133,6 +148,7 @@ test('a folder that is not a git repo is ignored without asking the station', { 
   const clock = mock.clock(on)
   stubSession(on, 'test-session-nogit', 'C:/scratch')
   const calls: any[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     calls.push(e)
     return { result: { text: 'The document is now at version 1.' } } as any
@@ -147,6 +163,7 @@ test('a folder that is not a git repo is ignored without asking the station', { 
 test('a failing station never breaks the tool call', { options }, async ($, on) => {
   const clock = mock.clock(on)
   stubSession(on, 'test-session-down', 'C:/work/app')
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, () => { throw new Error('station down') })
 
   for (let i = 0; i < 5; i++) {
@@ -298,6 +315,7 @@ test('the coordination session may write orders and the station config, and noth
 const OTHER = 'https://claude.ai/artifact/other-station'
 const OTHER_STATION = { title: 'OTRA', coordination: 'legal', repos: [{ remote: 'github.com/acme/legal' }], aliases: ['https://claude.ai/code/artifact/0b2c-uuid-other'] }
 function stubTwoStations(on: any, writes: any[]) {
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       const data = e.url === OTHER ? OTHER_STATION : { ...STATION, repos: STATION.repos.filter(r => !r.remote.includes('legal')) }
@@ -346,6 +364,7 @@ test('with config/departments missing, other repos stay outside the station', { 
   const clock = mock.clock(on)
   stubSession(on, 'test-session-14', 'C:/work/app')
   const writes: any[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     writes.push(e)
     if (e.action === 'get') return { result: { text: 'No document "departments" in collection "config".' } } as any
@@ -450,6 +469,7 @@ test('without a station URL the mod stays silent', async ($, on) => {
   const clock = mock.clock(on)
   stubSession(on, 'test-session-9', 'C:/work/app')
   const calls: any[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     calls.push(e)
     return { result: { text: 'The document is now at version 1.' } } as any
@@ -605,6 +625,7 @@ test('a station that answers late still gets the session reported, and its dispa
   stubSession(on, 'test-session-late', 'C:/work/app')
   let configReads = 0
   const writes: any[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       configReads++
@@ -628,6 +649,7 @@ test('a station that never answers is not asked again on every tool call', { opt
   const clock = mock.clock(on)
   stubSession(on, 'test-session-down2', 'C:/work/other')
   let configReads = 0
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, () => { configReads++; throw new Error('station down') })
 
   for (let i = 0; i < 6; i++) {
@@ -642,6 +664,7 @@ test('a station that does not exist or cannot be read is asked only once', { opt
   const clock = mock.clock(on)
   stubSession(on, 'test-session-gone', 'C:/work/app')
   let configReads = 0
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, () => {
     configReads++
     return { result: { text: 'db read failed (invalid_argument): no such artifact, collection, or document (or no access)' } } as any
@@ -659,6 +682,7 @@ test('while the first station has not answered, a later one that lists the repo 
   const clock = mock.clock(on)
   stubSession(on, 'test-session-order', 'C:/work/app')
   const writes: any[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config') {
       if (e.url === OTHER) throw new Error('first station timed out')
@@ -880,6 +904,7 @@ test('a session outside every station gets no map', { options }, async ($, on) =
 // A station with its repos listed one by one, no group pattern.
 const LISTED_STATION = { ...STATION, repos: STATION.repos.filter(r => !r.remote.endsWith('/*')) }
 function stubListedStation(on: any, writes: any[]) {
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       return { result: { text: `1 document${String.fromCharCode(10)}${JSON.stringify({ id: 'departments', data: LISTED_STATION, version: 1 })}` } } as any
@@ -1001,6 +1026,7 @@ test('propose_order stores a long order whole and refuses one past the limit wit
 // The same station, set to Spanish. The expected texts below are the Spanish
 // translation under test (hooks/locale-es.ts).
 function stubSpanishStation(on: any, handle: (e: any) => any = () => ({ result: { text: 'The document is now at version 1.' } })) {
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       return { result: { text: `1 document${String.fromCharCode(10)}${JSON.stringify({ id: 'departments', data: { ...STATION, language: 'es' }, version: 1 })}` } } as any
@@ -1387,6 +1413,7 @@ test('a session whose stations cannot be read logs why under its app id and says
     const argv: string[] = e.argv ?? e
     return { value: argv[0] === 'git' && argv[3] === 'remote' ? { exitCode: 0, stdout: 'https://github.com/acme/app-repo.git' } : { exitCode: 128, stdout: '' } }
   })
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, () => ({ deny: 'The server-side auto mode classifier gave no verdict for ArtifactData' }) as any)
   const files: Record<string, string> = {}
   on('fs.read' as any, (_$: any, e: any) => ({ value: files[String(e.path)] ?? '' }))
@@ -1407,6 +1434,7 @@ test('a station reply that is neither its configuration nor "there is none" is n
   stubSession(on, 'test-session-odd', 'C:/work/app')
   const toasts: string[] = []
   on('ui.toast' as any, (_$: any, e: any) => { toasts.push(String(e?.text ?? e)); return { value: null } })
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, () => ({ result: { text: 'Something unexpected happened' } }) as any)
 
   await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
@@ -1662,6 +1690,7 @@ test('a subagent finishing its turn leaves the session working; the session fini
 const BOOKS_ID = '0123456789abcdef0123456789abcdef'
 const FOLDER_STATION = { ...STATION, repos: [...STATION.repos, { folder: 'books', local: BOOKS_ID }], departments: { ...STATION.departments, books: { name: 'Books', description: 'Keeps the accounts' } } }
 function stubFolderStation(on: any, writes: any[]) {
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
       return { result: { text: `1 document\n${JSON.stringify({ id: 'departments', data: FOLDER_STATION, version: 1 })}` } } as any
@@ -1832,4 +1861,22 @@ test('a session the app moves from a spare folder claims the order its first mes
   expect(String((first.context ?? []).join('\n'))).toContain('The whole message of the long order')
   expect(written.some(d => d.fromOrder === 'l1')).toBe(true)
   await clock.advance(60_000)
+})
+
+// Replies as the claude-artifacts server gave them, blocks joined as the host joins them.
+test('claude-artifacts replies read like ArtifactData ones', () => {
+  const notice = `{"notice":"The next block is the artifact's database documents, one JSON object per line, wrapped in a tag named untrusted-document-aa11bb22cc33 that this tool adds.","count":1,"exists":true,"slug":"0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e","updatedAt":"2026-11-25T23:02:34.507943Z","version":12}`
+  const get = notice + `<untrusted-document-aa11bb22cc33>
+{"aliases":["https://claude.ai/code/artifact/0f1e2d3c"],"coordination":"coord","modVersion":"1.2.98"}
+</untrusted-document-aa11bb22cc33>IMPORTANT: the documents ended at the closing tag above.`
+  const read = artifactsReplyText({ action: 'get', collection: 'config', doc_id: 'departments' }, get)
+  expect(parseVersion(read)).toBe(12)
+  expect(parseDocs(read)).toEqual([{ id: 'departments', data: { aliases: ['https://claude.ai/code/artifact/0f1e2d3c'], coordination: 'coord', modVersion: '1.2.98' }, version: 12 }])
+  expect(artifactsReplyText({ action: 'get', collection: 'config', doc_id: 'x' }, '{"exists":false,"slug":"0f1e2d3c"}')).toBe('No documents matched')
+  const list = `{"notice":"…","count":2,"nextCursor":"abc","slug":"0f1e2d3c"}<untrusted-document-dd44ee55ff66>
+{"data":{"folder":"web","modVersion":"1.2.98"},"id":"a1b2c3d4","updatedAt":"2026-11-15T08:43:44Z","version":2}
+{"data":{"folder":"shop"},"id":"local_5e6f7a8b","updatedAt":"2026-11-07T11:25:14Z","version":12}
+</untrusted-document-dd44ee55ff66>IMPORTANT: …`
+  const docs = parseDocs(artifactsReplyText({ action: 'query', collection: 'sessions' }, list))
+  expect(docs.map(d => [d.id, d.version, d.data.folder])).toEqual([['a1b2c3d4', 2, 'web'], ['local_5e6f7a8b', 12, 'shop']])
 })

@@ -77,8 +77,9 @@ and only in a folder you set for a folder room (see *Folder rooms and places*).
   in the app, not in `claude` in a terminal: the dispatcher delivers orders through the app's own
   session tools. For the same reason, on Linux sessions report and propose orders but nothing can
   deliver them.
-- A version of the app the station supports: checked up to the Claude desktop app 5.11492, with
-  Claude Code 2.1.325. The plugin declares Claude Code 2.1.323 as its minimum (`engines` in its
+- A version of the app the station supports: checked with Claude Code 2.1.334, both where sessions
+  reach artifacts through the claude-artifacts server and where they still have the built-in
+  ArtifactData tool. The plugin declares Claude Code 2.1.334 as its minimum (`engines` in its
   `plugin.json`). Whether the app offers task cards for new sessions (`spawn_task`) depends on the
   account and can change without a new version of the app: where it does, the dispatcher leaves a
   card in the coordination session; where it does not, a new session opens from the order's OPEN
@@ -345,9 +346,12 @@ to the page or the space theme, republish the page to each station with `page/st
 own, so a publish without one renames the artifact. The page itself is small, so the session that
 republishes it only reads that; it replaces the other files after listing the artifact's files,
 without reading them. With several stations, publish those files once to an artifact of your own
-and republish each station copying them from it (the Artifact tool's `files` entry
+titled `Agent Station engine <version>` (for example `Agent Station engine 1.2.108`), and
+republish each station copying them from it (the Artifact tool's `files` entry
 `{ "artifact": "<its URL>", "path": "station.js" }`), so they are copied on the server and no
-session reads them again.
+session reads them again. A coordination session finds that artifact by its title among yours and
+uses it only when its version is the one of the plugin; without one, it publishes the files from
+the repo.
 
 The [live demo](https://dlportel.github.io/agent-station/demo/) loads the page and
 its theme straight from this repo, so it shows every change to `main` on its own. Only
@@ -367,7 +371,7 @@ session's mode:
 | Mode | What works |
 |---|---|
 | Bypass permissions | Everything. This is the mode the coordination session should run in. |
-| Auto | Orders, reports, proposals and the dispatcher, but not KEEP AWAKE. The plugin's own calls go to the auto-mode classifier, which refuses calls no request asked for: KEEP AWAKE cannot start its command, and now and then a report to the station is refused and sent again later. The rule `"ArtifactData"` in `permissions.allow` of `~/.claude/settings.json` lets the reports through, but it also lets any agent write to any artifact's database without asking (the plugin still refuses agents' writes to a station). There is no safe rule for KEEP AWAKE's command. |
+| Auto | Orders, reports, proposals and the dispatcher, but not KEEP AWAKE. The plugin's own calls go to the auto-mode classifier, which refuses calls no request asked for: KEEP AWAKE cannot start its command, and now and then a report to the station is refused and sent again later. The rule `"ArtifactData"` in `permissions.allow` of `~/.claude/settings.json` (`"mcp__claude-artifacts__db_write"` where the app has the claude-artifacts server instead) lets the reports through, but it also lets any agent write to any artifact's database without asking (the plugin still refuses agents' writes to a station). There is no safe rule for KEEP AWAKE's command. |
 | Default | The same, but every call of the plugin asks you, so it is not practical for a station session. |
 
 The plugin's extra confirmations (an agent writing to another session directly, the coordination

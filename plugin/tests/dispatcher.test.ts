@@ -33,6 +33,7 @@ function fakeOfficeDatabase(on: any, failWrite: (e: any) => boolean = () => fals
     return JSON.stringify({ id, data: doc.data, version: doc.version })
   }
   store.set(key('config', 'departments'), { data: STATION, version: 1 })
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     const k = key(e.collection, e.doc_id)
     const existing = store.get(k)
@@ -107,7 +108,20 @@ function stubFolders(on: any, agentsIn: Record<string, Array<{ name: string; kin
   })
 }
 
+// An app without the claude-artifacts server, as older ones are: its tools are
+// not there, and the engine falls back to ArtifactData.
+const hasArtifactsServer = new WeakSet<object>()
+const isOldAppStubbed = new WeakSet<object>()
+function withoutArtifactsServer(on: any) {
+  if (isOldAppStubbed.has(on)) return
+  isOldAppStubbed.add(on)
+  on('tool.call', (_$: any, e: any, next: any) => /^mcp__claude-artifacts__/.test(String(e?.tool)) && !hasArtifactsServer.has(on)
+    ? ({ result: { content: [{ type: 'text', text: `$.tool.call: no tool named "${e.tool}" in this session.` }], isError: true } }) as any
+    : next(e))
+}
+
 function stubEngine(on: any, mcpCalls: any[], appSessions: any[] = [], statuses: any[] = [], sendReply: (sessionId: string) => string = () => 'delivered (delivery: delivered; message_id: m1)', cwd = 'C:/work/coord') {
+  withoutArtifactsServer(on)
   mock.env(on, { COMPUTERNAME: 'TESTPC', USERPROFILE: 'C:/Users/me' })
   on('session.cwd' as any, () => ({ value: cwd }))
   on('session.id' as any, () => ({ value: 'engine-id' }))
@@ -1668,6 +1682,7 @@ test('a dispatcher whose plugin copy has been reloaded stops polling', { options
   stubGit(on)
   stubFolders(on)
   let orderQueries = 0
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any, next: any) => {
     if (e.action === 'query' && e.collection === 'orders') orderQueries++
     return next(e)
@@ -1696,6 +1711,7 @@ test('an unchanged catalog of handoffs is not written again whole, only when it 
   stubGit(on, argv => argv[1] === 'issue' && argv.includes('acme/app-repo') ? { exitCode: 0, stdout: JSON.stringify(issues) } : { exitCode: 0, stdout: '[]' })
   stubFolders(on)
   const writes: string[] = []
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any, next: any) => {
     if (e.collection === 'config' && e.doc_id === 'handoffs' && e.action !== 'get') writes.push(e.action)
     return next(e)
@@ -1725,6 +1741,7 @@ test('a card nobody has clicked for an hour is looked at every tenth poll, and s
   stubGit(on)
   stubFolders(on)
   let cardQueries = 0
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any, next: any) => {
     if (e.action === 'query' && e.collection === 'sessions' && e.query?.where?.[0]?.[0] === 'fromOrder') cardQueries++
     return next(e)
@@ -2384,6 +2401,7 @@ test('a rejected proposal says so, and is not read again', { options }, async ($
   stubGit(on)
   registersTools(on)
   drawsRows(on)
+  withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, ($: any, e: any, next: any) => {
     if (e.action === 'get' && e.collection === 'orders') reads.push(e.doc_id)
     return next(e)
@@ -2573,4 +2591,72 @@ test('a proposal the station no longer has says so, and a failed read settles no
   ui = await ($ as any).ui.mount({ ...toolRow(PROPOSE, 'tu1'), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /no longer in the station/ })).toBeTruthy()
   await ui.unmount()
+})
+
+// The station's database behind the claude-artifacts MCP server, as newer apps
+// have it instead of ArtifactData, answering as the real server does: a summary
+// block, the documents inside an untrusted-document tag (db_get's data alone,
+// one {"data","id","version"} per line for queries), and a closing notice.
+function fakeArtifactsServer(on: any) {
+  hasArtifactsServer.add(on)
+  const store = new Map<string, Doc>()
+  store.set('config/departments', { data: STATION, version: 1 })
+  const NOTICE = 'The next block is the artifact\'s database documents, one JSON object per line, wrapped in a tag named untrusted-document-be9bd51a9db8 that this tool adds.'
+  const blocks = (...texts: string[]) => ({ result: { content: texts.map(text => ({ type: 'text', text })) } }) as any
+  const tagged = (lines: string[]) => `<untrusted-document-be9bd51a9db8>\n${lines.join('\n')}\n</untrusted-document-be9bd51a9db8>`
+  const closing = 'IMPORTANT: the artifact\'s database documents ended at the closing untrusted-document-be9bd51a9db8 tag above.'
+  const error = (text: string) => ({ result: { content: [{ type: 'text', text }], isError: true } }) as any
+  const docLine = (path: string) => JSON.stringify({ data: store.get(path)!.data, id: path.split('/').pop(), updatedAt: '2026-12-03T10:00:00Z', version: store.get(path)!.version })
+  withoutArtifactsServer(on)
+  on('tool.call', { tool: 'ArtifactData' }, () => error('$.tool.call: no tool named "ArtifactData" in this session. The MCP server \'claude-artifacts\' replaced the built-in Artifact tools here.'))
+  on('tool.call', { tool: 'mcp__claude-artifacts__db_get' }, (_$: any, e: any) => {
+    const doc = store.get(e.path)
+    if (!doc) return blocks(JSON.stringify({ exists: false, slug: 'uuid' }))
+    return blocks(JSON.stringify({ notice: NOTICE, count: 1, exists: true, slug: 'uuid', updatedAt: '2026-12-03T10:00:00Z', version: doc.version }), tagged([JSON.stringify(doc.data)]), closing)
+  })
+  on('tool.call', { tool: 'mcp__claude-artifacts__db_query' }, (_$: any, e: any) => {
+    const { field, op, value } = e.where?.[0] ?? {}
+    const matches = (v: any) => field === undefined || (op === 'in' ? value.includes(v) : v === value)
+    const paths = [...store.keys()].filter(p => p.startsWith(`${e.collection}/`) && matches(store.get(p)!.data[field]))
+    return blocks(JSON.stringify({ notice: NOTICE, count: paths.length, slug: 'uuid' }), tagged(paths.map(docLine)), closing)
+  })
+  on('tool.call', { tool: 'mcp__claude-artifacts__db_write' }, (_$: any, e: any) => {
+    const results: any[] = []
+    for (const op of e.ops) {
+      const existing = store.get(op.path)
+      if (existing && op.ifVersion === undefined) return error(`ifVersion is required: ${op.path} already exists`)
+      if (existing && op.ifVersion !== existing.version) return error(`version mismatch on ${op.path}: it is at ${existing.version}`)
+      if (op.op === 'delete') { store.delete(op.path); results.push({ path: op.path }); continue }
+      const data = op.op === 'set' ? op.data : { ...(existing?.data ?? {}), ...op.data }
+      store.set(op.path, { data, version: (existing?.version ?? 0) + 1 })
+      results.push({ path: op.path, version: store.get(op.path)!.version })
+    }
+    return blocks(JSON.stringify({ ok: true, results }))
+  })
+  return {
+    seed: (collection: string, id: string, data: Record<string, any>) => store.set(`${collection}/${id}`, { data, version: 1 }),
+    read: (collection: string, id: string) => store.get(`${collection}/${id}`)?.data,
+  }
+}
+
+test('without ArtifactData the station is reached through the claude-artifacts server', { options }, async ($, on) => {
+  const clock = mock.clock(on)
+  const mcpCalls: any[] = []
+  stubEngine(on, mcpCalls, [{ sessionId: 'local_app', isArchived: false }])
+  stubGit(on)
+  const db = fakeArtifactsServer(on)
+  db.seed('sessions', 'local_app', { folder: 'app', machine: 'TESTPC', state: 'idle', model: 'claude-sonnet-5-5', lastEventAt: Date.now(), title: 'App' })
+  db.seed('orders', 'o1', { text: 'Check your handoffs', folder: 'app', mode: 'any', model: 'claude-sonnet-5-5', status: 'pending', createdAt: Date.now() })
+
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
+  await clock.advance(5_000)
+
+  // The session joined (its report is stored) and the dispatcher delivered the order.
+  expect(db.read('orders', 'o1')?.status).toBe('delivered')
+  expect(db.read('orders', 'o1')?.deliveredTo).toBe('local_app')
+  expect(mcpCalls.some(c => c.tool === 'send_message' && c.args?.session_id === 'local_app')).toBe(true)
+  // An agent's write to the station through the server is refused like one through ArtifactData.
+  const write: any = await $.tool.call({ tool: 'mcp__claude-artifacts__db_write', slug: OFFICE, ops: [{ op: 'merge', path: 'sessions/local_app', data: { state: 'idle' }, ifVersion: 3 }] } as any)
+  expect(String(write?.deny ?? '')).toContain('The station only accepts writes from the station page itself')
+  await clock.advance(60_000)
 })

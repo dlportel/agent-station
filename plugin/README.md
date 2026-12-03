@@ -22,7 +22,8 @@ check it before installing.
   through orders you approve. A write to an artifact the plugin cannot tell apart from a station asks you too.
   Everything else passes unchanged.
 - **Its own station calls**: the plugin reports to the stations in its `stations` option with the
-  ArtifactData tool. The engine runs the calls a plugin makes itself with no permission dialog and
+  ArtifactData tool or, in a session that has the claude-artifacts MCP server instead, with its
+  `db_get`, `db_query` and `db_write`. The engine runs the calls a plugin makes itself with no permission dialog and
   no auto-mode classifier, so a report never stops to ask. An agent's call to the same tool gets
   the normal permission flow.
 - **The propose_order tool** (`tool.call`): `propose_order` is a tool the plugin registers itself,
@@ -51,7 +52,9 @@ subagents, and the orders and proposals you or your agents create. Nothing is se
 
 ### Tools it calls itself
 
-- **ArtifactData**, on its own stations only, to report and to read the station's configuration.
+- **ArtifactData**, or the claude-artifacts server's `db_get`, `db_query` and `db_write` where the
+  session has that server instead, on its own stations only, to report and to read the station's
+  configuration.
 - In every session, the desktop app's `get_session` on the session itself, for its title, model
   and link; and `send_message` when you send the coordination session a note with
   `/coordinator`.

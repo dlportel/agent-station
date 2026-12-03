@@ -1,6 +1,6 @@
 {
   "name": "agent-station",
-  "version": "1.2.107",
+  "version": "1.2.109",
   "description": "Gives every Claude Code session a map of the station's agents and lets them propose work to each other, with the user's approval, while each session shows on the station page",
   "author": {
     "name": "Amn"
@@ -9,7 +9,7 @@
   "repository": "https://github.com/dlportel/agent-station",
   "license": "MIT",
   "engines": {
-    "claude-code": ">=2.1.323"
+    "claude-code": ">=2.1.334"
   },
   "types": "./types/index.d.ts",
   "keywords": [

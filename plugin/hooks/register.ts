@@ -3,7 +3,7 @@ import type { PanelOrder, ProposalCard } from '../types'
 import { SPACE_LOOK, type Look } from './look'
 import { STATION_LOOKS } from './station-looks'
 import { ORDERS_PANE, readProposalCards, registerLookScenes, registerStationUi, writeOrdersNote, writePanelOrders, writeProposalCards } from './panel'
-import { artifactKey, callOffice, isOfficeCall, mcpText, officeCallKey, parseDocs, toolDetail, type EngineIo, type OfficeDoc } from './office'
+import { artifactKey, callOffice, dataCallView, isDataTool, isOfficeCall, mcpText, officeCallKey, parseDocs, toolDetail, type EngineIo, type OfficeDoc } from './office'
 import { findRepos, isAbsolutePlace, openWaitingOrders, startDispatcherInBackground, type DispatcherContext } from './dispatcher'
 import { coordinationPeerNote, orderClaim, folderForMark, folderForRemote, folderMarkText, isFolderName, MARK_FILE, parentOf, readFolderMark, readFolderMarkAt, readMainRepoTop, readOriginRemote, isBranchName, joinPath, LANGS, readCurrentBranch, readOriginRemoteAnswer, readStationConfig, roomsLine, stationMap, stationRooms, stationUrls, isDirectSessionMessage, directMessageKey, readOrderMark, type Lang, type Station } from './station'
 import { tx } from './locale-es'
@@ -312,7 +312,7 @@ export const register: Register = (on, options) => {
   async function callToolAsMod(callTool: (call: any) => Promise<unknown>, call: Record<string, unknown>, sleep?: (ms: number) => Promise<unknown>) {
     // Only station calls are tracked: the key of any other call (the keeper's
     // Bash, say) would match an agent's station call with the same empty fields.
-    if (call.tool !== 'ArtifactData') return callTool(call)
+    if (!isDataTool(call.tool)) return callTool(call)
     const key = officeCallKey(call)
     ownCallsInFlight.set(key, (ownCallsInFlight.get(key) ?? 0) + 1)
     let isReleased = false
@@ -675,8 +675,10 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     startOnce(engineIoFor($, callToolAsMod), sessionCallsFor($), 'working')
+    // A claude-artifacts call is judged as the ArtifactData or Artifact call it amounts to.
+    const v = dataCallView(e)
     // Never let an agent's write through before the stations' ids are known.
-    if (io && !isOwnCall(e) && (isArtifactDataWrite(e.tool, e) || isArtifactPageChange(e.tool, e))) await loadStations(io)
+    if (io && !isOwnCall(e) && (isArtifactDataWrite(v.tool, v) || isArtifactPageChange(v.tool, v))) await loadStations(io)
     // Confirmations are asked here as a question, in every app: a PreToolUse hook
     // would be passed over where an organization's security plugin goes first.
     // SendMessage to a session of the app is delivered through a send_message
@@ -686,23 +688,23 @@ export const register: Register = (on, options) => {
     let releaseMessage = () => {}
     const isRelay = !!messageKey && e.tool !== 'SendMessage' && takeApprovedMessage(messageKey)
     if (!isOwnCall(e) && !isRelay) {
-      const ask = confirmationFor(e.tool, e)
+      const ask = confirmationFor(v.tool, v)
       if (ask && !(await isConfirmedByUser((question, options) => $.ui.ask(question, options), ask))) return { deny: tx(station?.language, 'The user did not allow it.') }
       if (ask && messageKey) releaseMessage = holdApprovedMessage(messageKey)
     }
     // The station page itself: only its own coordination session may republish
     // or delete it, and the user is asked (confirmationFor).
-    if (isArtifactPageChange(e.tool, e) && isStationUrl(e)) {
-      if (isOwnStationPageChange(e)) return next(e)
+    if (isArtifactPageChange(v.tool, v) && isStationUrl(v)) {
+      if (isOwnStationPageChange(v)) return next(e)
       return { deny: 'Agents may not republish or delete a station page. Ask the user, or the station\'s coordination session, to do it.' }
     }
-    if (isOfficeCall(allKeys, e.tool, e)) {
+    if (isOfficeCall(allKeys, v.tool, v)) {
       if (isOwnCall(e)) return next(e)
       // The agent may read the station but never write it: only the station
       // page, that is the user, creates or changes orders. The coordination
       // session may write orders and the station's config/departments, and
       // each write asks the user first.
-      if (isAgentWrite(e) && !isCoordinationWrite(e)) return { deny: 'The station only accepts writes from the station page itself. To ask for another agent to be woken, use the propose_order tool; the user approves it in the station.' }
+      if (isAgentWrite(v) && !isCoordinationWrite(v)) return { deny: 'The station only accepts writes from the station page itself. To ask for another agent to be woken, use the propose_order tool; the user approves it in the station.' }
       return next(e)
     }
     if (e.tool === DESKTOP_SESSION_TOOL || isOwnKeeperCall(e.tool, e)) return next(e)

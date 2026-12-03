@@ -8,6 +8,11 @@ description: Create a new agent station - find or clone agent-station as its coo
 Create the user's station. Explain each step to the user in one line as you go, and ask before
 anything they have not asked for. The user approves each publish and each write as usual.
 
+Where the session has the claude-artifacts MCP server instead of the Artifact and ArtifactData
+tools, use its tools for the same steps: `publish_files` to publish, `read_artifact` to read a
+file, `db_get` and `db_write` for the database (`slug` is the station's URL, `path` is
+`<collection>/<id>`).
+
 ## 1. Find the coordination repo
 
 A station needs a coordination repo: the repo whose Claude Code session delivers the orders. It has
@@ -116,7 +121,8 @@ plugin's approval is skipped. Tell the user, in this order:
   feature of the station works there, KEEP AWAKE included.
 - In auto mode most of the station works, but the plugin's own calls go to the auto-mode
   classifier, which refuses calls no request asked for: KEEP AWAKE cannot start, and now and then
-  a report to the station is refused and sent again later. The rule `"ArtifactData"` in
+  a report to the station is refused and sent again later. The rule `"ArtifactData"` (or
+  `"mcp__claude-artifacts__db_write"` where the session has that server) in
   `permissions.allow` of the user settings (`~/.claude/settings.json`) lets the reports through,
   but it also lets any agent write to any artifact's database without asking (the plugin still
   refuses agents' writes to a station), so the user decides. Add it only if the user confirms,
