@@ -2633,6 +2633,7 @@ function fakeArtifactsServer(on: any) {
     }
     return blocks(JSON.stringify({ ok: true, results }))
   })
+  for (const tool of ['artifact_read', 'artifact_list_files', 'get_artifact']) on('tool.call', { tool: `mcp__claude-artifacts__${tool}` }, () => blocks('read'))
   return {
     seed: (collection: string, id: string, data: Record<string, any>) => store.set(`${collection}/${id}`, { data, version: 1 }),
     read: (collection: string, id: string) => store.get(`${collection}/${id}`)?.data,
@@ -2658,5 +2659,17 @@ test('without ArtifactData the station is reached through the claude-artifacts s
   // An agent's write to the station through the server is refused like one through ArtifactData.
   const write: any = await $.tool.call({ tool: 'mcp__claude-artifacts__db_write', slug: OFFICE, ops: [{ op: 'merge', path: 'sessions/local_app', data: { state: 'idle' }, ifVersion: 3 }] } as any)
   expect(String(write?.deny ?? '')).toContain('The station only accepts writes from the station page itself')
+  // The same station written without a scheme, or with a title and a query, is still the station.
+  const bare: any = await $.tool.call({ tool: 'mcp__claude-artifacts__db_write', slug: 'claude.ai/artifact/test-station/Title?x=1', ops: [{ op: 'merge', path: 'sessions/local_app', data: { state: 'idle' }, ifVersion: 3 }] } as any)
+  expect(String(bare?.deny ?? '')).toContain('The station only accepts writes from the station page itself')
+  // A tool of the server the guard does not know is judged as a change of the page it names:
+  // this coordination session is asked, and nobody allows it here.
+  const unknown: any = await $.tool.call({ tool: 'mcp__claude-artifacts__publish_everything', slug: OFFICE } as any)
+  expect(String(unknown?.deny ?? '')).toContain('The user did not allow it')
+  // A read of the server named after its action is no page change, whatever the word order.
+  for (const tool of ['artifact_read', 'artifact_list_files', 'get_artifact']) {
+    const read: any = await $.tool.call({ tool: `mcp__claude-artifacts__${tool}`, slug: OFFICE } as any)
+    expect(String(read?.deny ?? '')).not.toContain('The user did not allow it')
+  }
   await clock.advance(60_000)
 })

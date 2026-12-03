@@ -72,6 +72,11 @@ const ARTIFACTS_TOOL = /^mcp__claude[-_]artifacts__([a-z_]+)$/
 const ARTIFACTS_PREFIX = 'mcp__claude-artifacts__'
 const ARTIFACTS_READS = new Set(['db_get', 'db_list', 'db_query', 'db_profiles', 'db_whoami', 'db_rules_get', 'db_usage'])
 const ARTIFACTS_PAGE_CHANGES: Record<string, string> = { publish_files: 'publish', publish_version: 'publish', artifact_delete: 'delete' }
+// The words in a server tool's name that tell a read from a change. A name with
+// a change word, or with neither kind, is judged a change: a tool the guard does
+// not know yet must not replace a station page unchecked.
+const PAGE_CHANGE_WORDS = new Set(['publish', 'delete', 'upload', 'write', 'set', 'update', 'create', 'put', 'remove', 'rename', 'restore', 'rollback', 'revert', 'copy', 'move', 'replace', 'edit', 'share', 'unshare', 'transfer'])
+const READ_WORDS = new Set(['get', 'read', 'list', 'search', 'find', 'query', 'view', 'show', 'whoami', 'info', 'history', 'versions', 'usage', 'download', 'fetch', 'diff'])
 const artifactsToolOf = (tool: unknown) => String(tool ?? '').match(ARTIFACTS_TOOL)?.[1]
 
 // Whether a tool reads or writes an artifact's database, through either tool.
@@ -79,12 +84,22 @@ export function isDataTool(tool: unknown): boolean {
   return tool === 'ArtifactData' || artifactsToolOf(tool)?.startsWith('db_') === true
 }
 
-// A claude-artifacts slug as a URL: a URL stays as it is, a bare id becomes the
-// URL that id answers at, so the station's guard reads it like any other.
+// A claude-artifacts slug as the canonical URL of its artifact, so the station's
+// guard reads it like any other: any form naming claude.ai/…/artifact/<id>
+// (with or without a scheme, a title, a query) becomes that URL, and a bare id
+// the URL it answers at. Anything else becomes '', which names no artifact: a
+// database write to it is put to the user as one the guard cannot place.
 function slugUrl(slug: unknown): string {
   const text = String(slug ?? '').trim()
-  if (/^https?:\/\//i.test(text)) return text
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text) ? `https://claude.ai/code/artifact/${text}` : `https://claude.ai/artifact/${text}`
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) return `https://claude.ai/code/artifact/${text}`
+  if (/^[A-Za-z0-9_-]+$/.test(text)) return `https://claude.ai/artifact/${text}`
+  try {
+    const parsed = new URL(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`)
+    const path = parsed.pathname.match(/^(\/code)?\/artifact\/[A-Za-z0-9_-]+/i)?.[0]
+    return /(^|\.)claude\.ai$/i.test(parsed.hostname) && path ? `https://claude.ai${path}` : ''
+  } catch {
+    return ''
+  }
 }
 const splitPath = (path: unknown) => {
   const parts = String(path ?? '').split('/')
@@ -102,7 +117,15 @@ export function dataCallView(input: any): any {
   if (!name) return input
   const url = slugUrl(input?.slug ?? input?.url)
   if (ARTIFACTS_PAGE_CHANGES[name]) return { tool: 'Artifact', url, action: ARTIFACTS_PAGE_CHANGES[name] }
-  if (!name.startsWith('db_')) return input
+  // Any other tool of the server that is not plainly a read is judged as a change
+  // of the page it names, so a tool the guard does not know yet cannot replace
+  // a station page unchecked.
+  if (!name.startsWith('db_')) {
+    const words = name.split('_')
+    const isChange = words.some(word => PAGE_CHANGE_WORDS.has(word))
+    if (!isChange && words.some(word => READ_WORDS.has(word))) return input
+    return { tool: 'Artifact', url, action: words.includes('delete') ? 'delete' : 'publish' }
+  }
   const view: Record<string, unknown> = { tool: 'ArtifactData', url }
   if (ARTIFACTS_READS.has(name)) return { ...view, action: name === 'db_get' ? 'get' : name === 'db_query' ? 'query' : name === 'db_list' ? 'list' : 'profiles', ...(input?.path ? splitPath(input.path) : { collection: input?.collection }) }
   if (name === 'db_str_replace') return { ...view, action: 'str_replace', ...splitPath(input?.path), data: { [String(input?.field ?? '')]: input?.new_str ?? input?.newStr } }
@@ -124,7 +147,7 @@ const NO_ARTIFACT_DATA = /no (such )?tool named "?ArtifactData/i
 // again on its next call instead of staying on a tool it does not have.
 async function callArtifactData(io: EngineIo, officeUrl: string, args: Record<string, unknown>): Promise<OfficeReply> {
   const reply = await callTool(io, { tool: 'ArtifactData', url: officeUrl, ...withoutUndefined(args) })
-  if (NO_ARTIFACT_DATA.test(reply.text)) usesArtifactData.delete(io)
+  if (!reply.isOk && NO_ARTIFACT_DATA.test(reply.text)) usesArtifactData.delete(io)
   return reply
 }
 
@@ -223,7 +246,7 @@ export function officeCallKey(raw: any): string {
 export async function callOffice(io: EngineIo, officeUrl: string, args: Record<string, unknown>): Promise<OfficeReply> {
   if (usesArtifactData.has(io)) return callArtifactData(io, officeUrl, args)
   const reply = await callTool(io, artifactsCall(officeUrl, args))
-  if (NO_ARTIFACTS_SERVER.test(reply.text)) {
+  if (!reply.isOk && NO_ARTIFACTS_SERVER.test(reply.text)) {
     usesArtifactData.add(io)
     return callArtifactData(io, officeUrl, args)
   }
