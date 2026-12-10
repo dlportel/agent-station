@@ -72,11 +72,11 @@ const ARTIFACTS_TOOL = /^mcp__claude[-_]artifacts__([a-z_]+)$/
 const ARTIFACTS_PREFIX = 'mcp__claude-artifacts__'
 const ARTIFACTS_READS = new Set(['db_get', 'db_list', 'db_query', 'db_profiles', 'db_whoami', 'db_rules_get', 'db_usage'])
 const ARTIFACTS_PAGE_CHANGES: Record<string, string> = { publish_files: 'publish', publish_version: 'publish', artifact_delete: 'delete' }
-// The words in a server tool's name that tell a read from a change. A name with
-// a change word, or with neither kind, is judged a change: a tool the guard does
-// not know yet must not replace a station page unchecked.
-const PAGE_CHANGE_WORDS = new Set(['publish', 'delete', 'upload', 'write', 'set', 'update', 'create', 'put', 'remove', 'rename', 'restore', 'rollback', 'revert', 'copy', 'move', 'replace', 'edit', 'share', 'unshare', 'transfer'])
-const READ_WORDS = new Set(['get', 'read', 'list', 'search', 'find', 'query', 'view', 'show', 'whoami', 'info', 'history', 'versions', 'usage', 'download', 'fetch', 'diff'])
+// A server tool is judged a read only when every word of its name is a read verb
+// or a plain noun; one unknown word (apply, import, sync...) makes it a change, so
+// a tool the guard does not know yet cannot replace a station page unchecked.
+const READ_NAME_WORDS = new Set(['get', 'read', 'list', 'search', 'find', 'query', 'view', 'show', 'whoami', 'info', 'history', 'usage', 'download', 'fetch',
+  'artifact', 'artifacts', 'file', 'files', 'version', 'versions', 'asset', 'assets', 'page', 'pages', 'comment', 'comments', 'type', 'types', 'profile', 'profiles'])
 const artifactsToolOf = (tool: unknown) => String(tool ?? '').match(ARTIFACTS_TOOL)?.[1]
 
 // Whether a tool reads or writes an artifact's database, through either tool.
@@ -86,16 +86,16 @@ export function isDataTool(tool: unknown): boolean {
 
 // A claude-artifacts slug as the canonical URL of its artifact, so the station's
 // guard reads it like any other: any form naming claude.ai/…/artifact/<id>
-// (with or without a scheme, a title, a query) becomes that URL, and a bare id
-// the URL it answers at. Anything else becomes '', which names no artifact: a
-// database write to it is put to the user as one the guard cannot place.
+// (with or without a scheme, a title, a query, percent-encoded) becomes that URL,
+// and a bare id the URL it answers at. Anything else becomes '', which names no
+// artifact (see isUnplaced in dataCallView).
 function slugUrl(slug: unknown): string {
   const text = String(slug ?? '').trim()
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)) return `https://claude.ai/code/artifact/${text}`
   if (/^[A-Za-z0-9_-]+$/.test(text)) return `https://claude.ai/artifact/${text}`
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`)
-    const path = parsed.pathname.match(/^(\/code)?\/artifact\/[A-Za-z0-9_-]+/i)?.[0]
+    const path = decodeURIComponent(parsed.pathname).match(/(\/code)?\/artifact\/[A-Za-z0-9_-]+/i)?.[0]
     return /(^|\.)claude\.ai$/i.test(parsed.hostname) && path ? `https://claude.ai${path}` : ''
   } catch {
     return ''
@@ -115,16 +115,19 @@ const OP_ACTIONS: Record<string, string> = { set: 'set', merge: 'update', update
 export function dataCallView(input: any): any {
   const name = artifactsToolOf(input?.tool)
   if (!name) return input
-  const url = slugUrl(input?.slug ?? input?.url)
-  if (ARTIFACTS_PAGE_CHANGES[name]) return { tool: 'Artifact', url, action: ARTIFACTS_PAGE_CHANGES[name] }
+  const slug = String(input?.slug ?? input?.url ?? '').trim()
+  const url = slugUrl(slug)
+  // A page change naming an artifact the guard cannot place keeps the slug as its
+  // URL and is flagged, so the guard refuses it as it would a station page's.
+  const page = (action: string) => (url || !slug ? { tool: 'Artifact', url, action } : { tool: 'Artifact', url: slug, action, isUnplaced: true })
+  if (ARTIFACTS_PAGE_CHANGES[name]) return page(ARTIFACTS_PAGE_CHANGES[name])
   // Any other tool of the server that is not plainly a read is judged as a change
   // of the page it names, so a tool the guard does not know yet cannot replace
   // a station page unchecked.
   if (!name.startsWith('db_')) {
     const words = name.split('_')
-    const isChange = words.some(word => PAGE_CHANGE_WORDS.has(word))
-    if (!isChange && words.some(word => READ_WORDS.has(word))) return input
-    return { tool: 'Artifact', url, action: words.includes('delete') ? 'delete' : 'publish' }
+    if (words.every(word => READ_NAME_WORDS.has(word))) return input
+    return page(words.includes('delete') ? 'delete' : 'publish')
   }
   const view: Record<string, unknown> = { tool: 'ArtifactData', url }
   if (ARTIFACTS_READS.has(name)) return { ...view, action: name === 'db_get' ? 'get' : name === 'db_query' ? 'query' : name === 'db_list' ? 'list' : 'profiles', ...(input?.path ? splitPath(input.path) : { collection: input?.collection }) }

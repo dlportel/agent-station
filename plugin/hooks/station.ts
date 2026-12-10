@@ -212,7 +212,7 @@ export function stationMap(station: Station, ownFolder: string, proposeTool: str
     '',
     say("To ask another room for work, use the tool `{tool}` with `folder` (the folder in the table), `text` (what you need and why, with the context it needs) and `reason` (why you ask). How to do it, and with which subagent, is for the room that takes it to decide; use `agent` only when the user asks for a particular subagent. The order stays proposed and is not delivered until the user approves it in the station. Your own room's subagents you launch directly with the Agent tool, without an order.", { tool: proposeTool }),
     '',
-    say('The same tool returns the result of an order you received from another room: set `folder` to the room that asked, and the station delivers it to the session that sent it, without you naming it.'),
+    say("The same tool returns the result of an order you received from another room: set `folder` to the room that asked and `in_reply_to` to that order's id, which the message that delivered it gives, and the station delivers it to the session that sent it."),
     '',
     say('To ask another session of your own room, use the same tool with your own folder: the station gives the order to another session of the room, never back to you.'),
     '',

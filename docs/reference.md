@@ -463,9 +463,14 @@ may open a new session on one even when another has an idle session of that depa
 
 An order for one particular session reaches it even while it works: the message waits for the end
 of its turn. If the user chose that session on the page (mode `existing`), it goes nowhere else
-and fails when the session is gone. A reply goes back to whoever asked: when a session proposes an
-order for a department whose order it received, `propose_order` points the new order at the
-session that sent that one (or at the one the agent names in `session_id`), with mode `any`. The
+and fails when the session is gone. A reply goes back to whoever asked. The message that delivers an
+order from another room names its id, and the agent passes it to `propose_order` as `in_reply_to`:
+the new order points at the session that sent that order, keeps its id (`inReplyTo`), and marks
+that order answered (`answeredAt`). Without `in_reply_to`, `propose_order` looks at the orders the
+session received from that department and has not answered: when they all come from one session,
+the reply goes to it and answers the latest; when they come from several, nothing is proposed and
+the agent gets the list of those orders to choose from. `in_reply_to: "none"` answers none, and
+`session_id` names the session outright. A reply goes with mode `any`. The
 dispatcher then tries that session, then the department's idle sessions, then a new one; a session
 the app no longer has, or one that refuses the message, passes the order to the next. When the
 session that asked has already ended when the reply is proposed, the order goes to the department
@@ -508,9 +513,9 @@ minute, one read per order, and stops when none can change any more, or a day af
 them; it picks them up again after a reload of the plugin.
 
 The message a session receives says how to answer. An order another room proposed names that room
-(or says it comes from another session of the same room) and the session that asked, and says to return the result with `propose_order` to that room, which
-delivers it to that very session; when the order is itself the answer to one the session sent, it
-says not to answer it with another order. An order of the user's says to tell the result to the
+(or says it comes from another session of the same room) and the session that asked, and says to return the result with `propose_order` to that room
+and the order's id as `in_reply_to`, which delivers it to that very session; when the order is the
+answer tied to one the session sent (`inReplyTo`), it says not to answer it with another order. An order of the user's says to tell the result to the
 user in the session itself. Every order adds that the coordination session only hands orders out
 and is never asked to forward anything. A message from another session that reaches the
 coordination session carries the same reminder as context, so it points the sender to

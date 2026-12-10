@@ -1184,7 +1184,8 @@ async function callMcpSafely(context: DispatcherContext, server: string, tool: s
 
 // The message a session receives: who asked for the work and how the result
 // goes back. An order another room proposed goes back with propose_order to
-// that room, which delivers it to the very session that asked (replyTo); an
+// that room with this order's id as in_reply_to, which delivers it to the very
+// session that asked (replyTo); an
 // order of the user's is answered in the session itself. Either way the
 // coordination session only hands orders out, and is never asked to forward.
 export function composeOrderMessage(context: Pick<DispatcherContext, 'station'>, order: OfficeDoc): string {
@@ -1200,8 +1201,10 @@ export function composeOrderMessage(context: Pick<DispatcherContext, 'station'>,
   }
   const room = context.station.rooms?.[askerFolder]?.name || askerFolder
   const session = asker.title ? say('its session "{title}"', { title: String(asker.title) }) : say('one of its sessions')
-  const answer = say("return the result with the station's `propose_order` tool and `folder: \"{folder}\"`: the station delivers it to that same session once the user approves it, without you naming it.", { folder: askerFolder })
-  const howToAnswer = order.data.replyTo
+  const askerId = typeof asker.sessionId === 'string' ? asker.sessionId : ''
+  const answer = say("return the result with the station's `propose_order` tool, `folder: \"{folder}\"` and `in_reply_to: \"{order}\"`: the station delivers it to the session that asked (`{asker}`) once the user approves it.", { folder: askerFolder, order: order.id, asker: askerId })
+  // Only an answer tied to an order of this session says it is one.
+  const howToAnswer = order.data.inReplyTo
     ? say('It is addressed to this session because it answers an order this session sent to that room. If it is the result of what you asked for, do not answer it with another order: go on with your work and tell the user what is needed. If it asks you for something more, {answer}', { answer })
     : say('When you finish, {answer}', { answer })
   const header = askerFolder === order.data.folder

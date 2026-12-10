@@ -201,6 +201,10 @@ test('an order from another room says who asked and that the result goes back wi
   expect(message).toContain('Review clause 4')
   expect(message).toContain('`propose_order`')
   expect(message).toContain('`folder: "app"`')
+  // The answer names the order it answers and the session that asked.
+  expect(message).toContain('`in_reply_to: "p1"`')
+  expect(message).toContain('`local_app`')
+  expect(message).not.toContain('it answers an order this session sent')
   expect(message).toContain('do not write to it or ask it to forward anything')
   expect(message).not.toContain('tell the user the result')
   await clock.advance(60_000)
@@ -233,7 +237,7 @@ test('a reply to an order this session sent is not answered with another order',
   stubGit(on)
   const db = fakeOfficeDatabase(on)
   db.seed('sessions', 'local_app', { folder: 'app', machine: 'TESTPC', state: 'idle', lastEventAt: Date.now(), title: 'Impact analysis' })
-  db.seed('orders', 'p2', { text: 'Clause 4 is fine', folder: 'app', mode: 'any', sessionId: 'local_app', replyTo: { sessionId: 'local_app', title: 'Impact analysis' }, status: 'pending', createdAt: Date.now(), proposedBy: { sessionId: 'local_legal', title: 'Legal', folder: 'legal' } })
+  db.seed('orders', 'p2', { text: 'Clause 4 is fine', folder: 'app', mode: 'any', sessionId: 'local_app', replyTo: { sessionId: 'local_app', title: 'Impact analysis' }, inReplyTo: 'p0', status: 'pending', createdAt: Date.now(), proposedBy: { sessionId: 'local_legal', title: 'Legal', folder: 'legal' } })
 
   await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
   await clock.advance(5_000)
@@ -242,6 +246,25 @@ test('a reply to an order this session sent is not answered with another order',
   expect(message).toContain('it answers an order this session sent')
   expect(message).toContain('do not answer it with another order')
   expect(message).toContain('`folder: "legal"`')
+  expect(message).toContain('`in_reply_to: "p2"`')
+  await clock.advance(60_000)
+})
+
+test('an order sent to a session without naming the order it answers does not claim to answer one', { options }, async ($, on) => {
+  const clock = mock.clock(on)
+  const mcpCalls: any[] = []
+  stubEngine(on, mcpCalls, [{ sessionId: 'local_app', isArchived: false }])
+  stubGit(on)
+  const db = fakeOfficeDatabase(on)
+  db.seed('sessions', 'local_app', { folder: 'app', machine: 'TESTPC', state: 'idle', lastEventAt: Date.now(), title: 'Impact analysis' })
+  db.seed('orders', 'p4', { text: 'Look at clause 5', folder: 'app', mode: 'any', sessionId: 'local_app', replyTo: { sessionId: 'local_app', title: 'Impact analysis' }, status: 'pending', createdAt: Date.now(), proposedBy: { sessionId: 'local_legal', title: 'Legal', folder: 'legal' } })
+
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
+  await clock.advance(5_000)
+
+  const message = String(mcpCalls.find(c => c.tool === 'send_message' && c.args?.session_id === 'local_app')?.args?.message)
+  expect(message).not.toContain('it answers an order this session sent')
+  expect(message).toContain('`in_reply_to: "p4"`')
   await clock.advance(60_000)
 })
 
@@ -2670,6 +2693,16 @@ test('without ArtifactData the station is reached through the claude-artifacts s
   for (const tool of ['artifact_read', 'artifact_list_files', 'get_artifact']) {
     const read: any = await $.tool.call({ tool: `mcp__claude-artifacts__${tool}`, slug: OFFICE } as any)
     expect(String(read?.deny ?? '')).not.toContain('The user did not allow it')
+  }
+  // A percent-encoded station is still the station, and a page slug the guard cannot place is refused.
+  for (const slug of ['claude.ai/%61rtifact/test-station', 'claude.ai/share/artifact/test-station', 'not a slug !!']) {
+    const odd: any = await $.tool.call({ tool: 'mcp__claude-artifacts__publish_files', slug } as any)
+    expect(String(odd?.deny ?? '')).toMatch(/did not allow|may not republish/)
+  }
+  // A read word beside an unknown one is no read.
+  for (const tool of ['artifact_apply_diff', 'artifact_import_list']) {
+    const mixed: any = await $.tool.call({ tool: `mcp__claude-artifacts__${tool}`, slug: OFFICE } as any)
+    expect(String(mixed?.deny ?? '')).toContain('The user did not allow it')
   }
   await clock.advance(60_000)
 })

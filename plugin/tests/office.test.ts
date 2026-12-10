@@ -548,13 +548,17 @@ test('propose_order sends a reply back to the session whose order this session r
     local_ended: { folder: 'app', machine: 'TESTPC', state: 'ended', title: 'Closed' },
   }
   const received = [
-    { id: 'o_old', data: { deliveredTo: 'test-session-6', deliveredAt: 1, proposedBy: { sessionId: 'local_old', folder: 'app' } }, version: 1 },
+    { id: 'o_old', data: { deliveredTo: 'test-session-6', deliveredAt: 1, answeredAt: 5, proposedBy: { sessionId: 'local_old', folder: 'app' } }, version: 1 },
     { id: 'o_new', data: { deliveredTo: 'test-session-6', deliveredAt: 2, proposedBy: { sessionId: 'local_asker', folder: 'app' } }, version: 1 },
     { id: 'o_legal', data: { deliveredTo: 'test-session-6', deliveredAt: 3, proposedBy: { sessionId: 'local_legal', folder: 'legal' } }, version: 1 },
   ]
   const writes: any[] = []
   stubStation(on, e => {
     if (e.action === 'query' && e.collection === 'orders') return { result: { text: `${received.length} documents\n${received.map(d => JSON.stringify(d)).join('\n')}` } }
+    if (e.action === 'get' && e.collection === 'orders') {
+      const doc = received.find(d => d.id === e.doc_id)
+      return { result: { text: doc ? `1 document\n${JSON.stringify(doc)}` : 'No documents matched' } }
+    }
     if (e.action === 'get' && e.collection === 'sessions') {
       const data = sessions[e.doc_id]
       return { result: { text: data ? `1 document\n${JSON.stringify({ id: e.doc_id, data, version: 1 })}` : 'No documents matched' } }
@@ -567,37 +571,112 @@ test('propose_order sends a reply back to the session whose order this session r
 
   const reply: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'It is done', reason: 'Reply' } as any)
   await clock.advance(1_000)
-  const order = writes.filter(w => w.collection === 'orders').pop()
+  const order = writes.filter(w => w.collection === 'orders' && w.action === 'set').pop()
   expect(order?.data?.sessionId).toBe('local_asker')
   expect(order?.data?.machine).toBe('PC2')
   expect(order?.data?.replyTo?.title).toBe('Last modified column')
   expect(JSON.stringify(reply)).toContain('Last modified column')
+  // The only order waiting is the one answered, and it is marked so.
+  expect(order?.data?.inReplyTo).toBe('o_new')
+  expect(writes.find(w => w.action === 'update' && w.doc_id === 'o_new')?.data?.answeredBy).toBe(order?.doc_id)
 
   await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Something else', reason: 'New', mode: 'new' } as any)
   await clock.advance(1_000)
-  expect(writes.filter(w => w.collection === 'orders').pop()?.data?.sessionId).toBeNull()
+  expect(writes.filter(w => w.collection === 'orders' && w.action === 'set').pop()?.data?.sessionId).toBeNull()
 
   await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'For you', reason: 'Chosen', session_id: 'local_old' } as any)
   await clock.advance(1_000)
-  expect(writes.filter(w => w.collection === 'orders').pop()?.data?.sessionId).toBe('local_old')
+  expect(writes.filter(w => w.collection === 'orders' && w.action === 'set').pop()?.data?.sessionId).toBe('local_old')
 
-  const count = writes.filter(w => w.collection === 'orders').length
+  const count = writes.filter(w => w.collection === 'orders' && w.action === 'set').length
   const ended: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'For you', reason: 'Closed', session_id: 'local_ended' } as any)
   const wrong: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'legal', text: 'For you', reason: 'Other room', session_id: 'local_old' } as any)
   await clock.advance(1_000)
   expect(JSON.stringify(ended)).toContain('has ended')
   expect(JSON.stringify(wrong)).toContain('no session')
-  expect(writes.filter(w => w.collection === 'orders').length).toBe(count)
+  expect(writes.filter(w => w.collection === 'orders' && w.action === 'set').length).toBe(count)
 
   // The asker is gone: the reply goes to the room, says whom it answered, and the agent is told.
   sessions.local_asker = { ...sessions.local_asker, state: 'ended' }
   const orphan: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'It is done', reason: 'Reply' } as any)
   await clock.advance(1_000)
-  const last = writes.filter(w => w.collection === 'orders').pop()
+  const last = writes.filter(w => w.collection === 'orders' && w.action === 'set').pop()
   expect(last?.data?.sessionId).toBeNull()
   expect(last?.data?.replyTo).toBeNull()
   expect(last?.data?.replyGone).toEqual({ sessionId: 'local_asker', title: 'Last modified column' })
   expect(JSON.stringify(orphan)).toContain('which no longer exists')
+})
+
+test('a reply goes to the session that sent the order it answers, never to whoever asked last', { options }, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on, 'test-session-legal')
+  on('tool.register' as any, () => ({ value: { tool: 'mcp__agent-station__propose_order' } }))
+  const sessions: Record<string, any> = {
+    local_query: { folder: 'app', machine: 'PC2', state: 'idle', title: 'Big Query' },
+    local_ceo: { folder: 'app', machine: 'PC2', state: 'working', title: 'CEO' },
+  }
+  const received = [
+    { id: 'o_query', data: { deliveredTo: 'test-session-legal', deliveredAt: 1, text: 'Can we store these events?', proposedBy: { sessionId: 'local_query', title: 'Big Query', folder: 'app' } }, version: 1 },
+    { id: 'o_ceo', data: { deliveredTo: 'test-session-legal', deliveredAt: 2, text: 'Review the contract', proposedBy: { sessionId: 'local_ceo', title: 'CEO', folder: 'app' } }, version: 1 },
+  ]
+  const writes: any[] = []
+  stubStation(on, e => {
+    if (e.action === 'query' && e.collection === 'orders') return { result: { text: `${received.length} documents\n${received.map(d => JSON.stringify(d)).join('\n')}` } }
+    if (e.action === 'get' && e.collection === 'orders') {
+      const doc = received.find(d => d.id === e.doc_id)
+      return { result: { text: doc ? `1 document\n${JSON.stringify(doc)}` : 'No documents matched' } }
+    }
+    if (e.action === 'get' && e.collection === 'sessions') {
+      const data = sessions[e.doc_id]
+      return { result: { text: data ? `1 document\n${JSON.stringify({ id: e.doc_id, data, version: 1 })}` : 'No documents matched' } }
+    }
+    writes.push(e)
+    if (e.action === 'update' && e.collection === 'orders') {
+      const doc = received.find(d => d.id === e.doc_id)
+      if (doc) doc.data = { ...doc.data, ...e.data }
+    }
+    return { result: { text: `The document is now at version ${writes.length}.` } }
+  })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
+  await clock.advance(30_000)
+  const proposals = () => writes.filter(w => w.collection === 'orders' && w.action === 'set')
+
+  // Two sessions of the room wait: without in_reply_to nothing is guessed.
+  const ambiguous: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes, with consent', reason: 'Reply' } as any)
+  await clock.advance(1_000)
+  expect(proposals()).toHaveLength(0)
+  expect(JSON.stringify(ambiguous)).toContain('o_query')
+  expect(JSON.stringify(ambiguous)).toContain('o_ceo')
+  expect(JSON.stringify(ambiguous)).toContain('Big Query')
+
+  // The answer to the first order goes to the session that sent it, though the CEO asked last.
+  const answered: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes, with consent', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ sessionId: 'local_query', inReplyTo: 'o_query', replyTo: { sessionId: 'local_query', title: 'Big Query' } })
+  expect(JSON.stringify(answered)).toContain('Big Query')
+  expect(received[0].data.answeredAt).toBeTruthy()
+
+  // With that one answered, only the CEO waits, so the next reply needs no id.
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'The contract is fine', reason: 'Reply' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ sessionId: 'local_ceo', inReplyTo: 'o_ceo' })
+
+  // An order this session never received, or one from another room, is refused; "none" answers none.
+  const unknown: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'x', reason: 'y', in_reply_to: 'o_other' } as any)
+  const wrongRoom: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'legal', text: 'x', reason: 'y', in_reply_to: 'o_query' } as any)
+  expect(JSON.stringify(unknown)).toContain('is not an order another session sent')
+  expect(JSON.stringify(wrongRoom)).toContain('came from the room `app`')
+  const count = proposals().length
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Something new', reason: 'New', in_reply_to: 'none' } as any)
+  await clock.advance(1_000)
+  expect(proposals()).toHaveLength(count + 1)
+  expect(proposals().pop()?.data).toMatchObject({ sessionId: null, inReplyTo: null, replyTo: null })
+
+  // An asker that has moved to another room since is no longer that room's session: the reply goes to the room.
+  sessions.local_query = { ...sessions.local_query, folder: 'legal' }
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Again', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ sessionId: null, replyTo: null, replyGone: { sessionId: 'local_query' } })
 })
 
 test('propose_order with no order received from that department lets the station choose', { options }, async ($, on) => {

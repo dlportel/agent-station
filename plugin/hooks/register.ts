@@ -93,7 +93,7 @@ const PROPOSAL_WATCH_MS = 24 * 60 * 60_000
 const PROPOSAL_READS_MAX = 8
 const PROPOSE_SPEC = {
   name: PROPOSE_TOOL_NAME,
-  description: 'Propose an order for the agent of another room of this station, for example to wake it after opening a handoff issue for it, or to return the result of an order this session received from another room. This is the only way to ask another room for work: never message its sessions directly. The order is not delivered until the user approves it in the station. Input: folder (the folder of the target room, as the station map lists it; to return a result, the folder of the room that asked), text (what the agent must do, or the result you return; include the issue link if there is one; at most 20000 characters, a longer order is refused whole, never cut), optional agent (a subagent of that room, only when the user asks for a particular one; otherwise that room chooses), optional mode (any | existing | new, default any), optional session_id (the station id of the session that must receive it), optional base (the branch the work must start from; by default, the branch the checkout of the room is on when the order is delivered), and reason (why you ask, at most 1000 characters). When this session received an order from that room, the new order goes back to the session that sent it, without session_id; if that session is gone, to another session of the room. The coordination session only hands orders out: never ask it to forward work or results.',
+  description: 'Propose an order for the agent of another room of this station, for example to wake it after opening a handoff issue for it, or to return the result of an order this session received from another room. This is the only way to ask another room for work: never message its sessions directly. The order is not delivered until the user approves it in the station. Input: folder (the folder of the target room, as the station map lists it; to return a result, the folder of the room that asked), text (what the agent must do, or the result you return; include the issue link if there is one; at most 20000 characters, a longer order is refused whole, never cut), optional agent (a subagent of that room, only when the user asks for a particular one; otherwise that room chooses), optional mode (any | existing | new, default any), optional in_reply_to (the id of the order this one answers, as the message that delivered it gives it; "none" when it answers none), optional session_id (the station id of the session that must receive it), optional base (the branch the work must start from; by default, the branch the checkout of the room is on when the order is delivered), and reason (why you ask, at most 1000 characters). To answer an order this session received, pass its id as in_reply_to: the new order goes back to the session that sent that order; if that session is gone, to another session of the room. Without in_reply_to, it goes back to the session that asked only when one session of that room is waiting for an answer; when several are, nothing is proposed and the reply lists their orders to choose from. The coordination session only hands orders out: never ask it to forward work or results.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -102,6 +102,7 @@ const PROPOSE_SPEC = {
       agent: { type: 'string' },
       mode: { type: 'string', enum: ['any', 'existing', 'new'] },
       session_id: { type: 'string' },
+      in_reply_to: { type: 'string' },
       base: { type: 'string' },
       reason: { type: 'string' },
     },
@@ -694,7 +695,7 @@ export const register: Register = (on, options) => {
     }
     // The station page itself: only its own coordination session may republish
     // or delete it, and the user is asked (confirmationFor).
-    if (isArtifactPageChange(v.tool, v) && isStationUrl(v)) {
+    if (isArtifactPageChange(v.tool, v) && (isStationUrl(v) || v.isUnplaced)) {
       if (isOwnStationPageChange(v)) return next(e)
       return { deny: 'Agents may not republish or delete a station page. Ask the user, or the station\'s coordination session, to do it.' }
     }
@@ -1479,11 +1480,13 @@ export const register: Register = (on, options) => {
     const base = input.base === undefined || input.base === null || String(input.base).trim() === '' ? null : String(input.base).trim()
     if (base !== null && !isBranchName(base)) return `Not proposed: "${String(base).slice(0, 80)}" is not a branch name. Give the branch as git shows it (letters, digits and . _ / -), or leave base out to start from the branch the room's checkout is on.`
     const mode = ORDER_MODES.has(String(input.mode)) ? String(input.mode) : 'any'
-    const found = mode === 'new' ? undefined : await findReplyTarget(folder, input.session_id ? String(input.session_id).trim() : '')
+    const inReplyTo = input.in_reply_to === undefined || input.in_reply_to === null ? '' : String(input.in_reply_to).trim()
+    const found = mode === 'new' ? undefined : await findReplyTarget(folder, input.session_id ? String(input.session_id).trim() : '', inReplyTo)
     if (typeof found === 'string') return found
     // A reply whose asker is gone goes to the room, and says whom it answered.
-    const gone = found && 'gone' in found ? found.gone : undefined
-    const target = found && !('gone' in found) ? found : undefined
+    const gone = found && 'gone' in found.target ? found.target.gone : undefined
+    const target = found && !('gone' in found.target) ? found.target : undefined
+    const answered = found?.order
     const orderId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
     const reply = await callOffice(io, officeUrl, {
       action: 'set',
@@ -1499,6 +1502,7 @@ export const register: Register = (on, options) => {
         machine: target ? String(target.data.machine ?? '') || null : null,
         replyTo: target ? { sessionId: target.id, title: String(target.data.title ?? '') } : null,
         replyGone: gone ?? null,
+        inReplyTo: answered?.id ?? null,
         base,
         status: 'proposed',
         reason,
@@ -1507,6 +1511,7 @@ export const register: Register = (on, options) => {
       },
     })
     if (!reply.isOk) return `The order could not be proposed: ${reply.text.slice(0, 200)}`
+    if (answered) await markAnswered(answered.id, orderId)
     // A card never replaces another order's: tool_use_id comes with the call's input.
     const toolUseId = String(input.tool_use_id ?? '')
     const cards = /^[A-Za-z0-9_-]{1,128}$/.test(toolUseId) && io.readProposalCards ? await io.readProposalCards().catch(() => undefined) : undefined
@@ -1523,37 +1528,77 @@ export const register: Register = (on, options) => {
     return `Order proposed. It will be delivered only after the user approves it in the station.${to}`
   }
 
-  // The session an order goes back to: the one named in session_id, or else
-  // the session of that department whose order this session received last, so
-  // a reply reaches whoever asked instead of any session of the department.
-  // A string is a refusal to return to the agent; { gone } is an asker that
-  // no longer exists, so the reply goes to the room and says whom it answered.
-  async function findReplyTarget(folder: string, sessionId: string): Promise<OfficeDoc | string | { gone: { sessionId: string; title: string } } | undefined> {
+  // The session an order goes back to, and the order it answers:
+  // - in_reply_to names an order this session received: its asker, and that order;
+  // - session_id names the session itself;
+  // - otherwise, among the orders this session received from that room and has
+  //   not answered, the session that asked, when only one session is waiting;
+  //   with several, the agent is given the list to choose from instead of a guess.
+  // An order that is itself an answer to one of this session's is not waiting.
+  // A string is a refusal to return to the agent; { gone } is an asker that no
+  // longer exists, so the reply goes to the room and says whom it answered.
+  type ReplyTarget = OfficeDoc | { gone: { sessionId: string; title: string } }
+  async function findReplyTarget(folder: string, sessionId: string, inReplyTo: string): Promise<{ target: ReplyTarget; order?: OfficeDoc } | string | undefined> {
     if (!io) return undefined
+    if (inReplyTo.toLowerCase() === 'none') return undefined
+    if (inReplyTo) {
+      const read = await callOffice(io, officeUrl, { action: 'get', collection: 'orders', doc_id: sanitizeDocId(inReplyTo) })
+      const order = read.isOk ? parseDocs(read.text)[0] : undefined
+      if (!order || order.data.deliveredTo !== docId || !order.data.proposedBy?.sessionId) return `Not proposed: "${flatOf(inReplyTo).slice(0, 80)}" is not an order another session sent to this one. Give the order id the message that delivered it names, or "none" if this order answers none.`
+      const askerFolder = String(order.data.proposedBy.folder ?? '')
+      if (askerFolder !== folder) return `Not proposed: the order ${order.id} came from the room \`${flatOf(askerFolder)}\`, so its answer goes with folder "${flatOf(askerFolder)}".`
+      const target = await askerOf(order, folder)
+      return target ? { target, order } : undefined
+    }
     if (sessionId) {
       if (sanitizeDocId(sessionId) === docId) return 'Not proposed: session_id is this same session. Leave it out to give the order to another session of the room.'
       const reply = await callOffice(io, officeUrl, { action: 'get', collection: 'sessions', doc_id: sanitizeDocId(sessionId) })
       const session = reply.isOk ? parseDocs(reply.text)[0] : undefined
       if (!session || session.data.folder !== folder) return `Not proposed: the station has no session "${sessionId}" in ${folder}.`
       if (session.data.state === 'ended') return `Not proposed: the session "${sessionId}" has ended. Propose it without session_id.`
-      return session
+      return { target: session }
     }
     const received = await callOffice(io, officeUrl, {
       action: 'query',
       collection: 'orders',
       query: { where: [['deliveredTo', '==', docId]], limit: 100 },
     })
-    const asker = parseDocs(received.isOk ? received.text : '')
-      .filter(order => order.data.proposedBy?.folder === folder && order.data.proposedBy?.sessionId)
-      .sort((a, b) => Number(b.data.deliveredAt ?? 0) - Number(a.data.deliveredAt ?? 0))[0]
-    if (!asker) return undefined
-    const askerId = String(asker.data.proposedBy.sessionId)
+    const waiting = parseDocs(received.isOk ? received.text : '')
+      .filter(order => order.data.proposedBy?.folder === folder && order.data.proposedBy?.sessionId && !order.data.answeredAt && !order.data.inReplyTo)
+      .sort((a, b) => Number(b.data.deliveredAt ?? 0) - Number(a.data.deliveredAt ?? 0))
+    if (!waiting.length) return undefined
+    const askers = new Set(waiting.map(order => String(order.data.proposedBy.sessionId)))
+    if (askers.size > 1) {
+      const lines = waiting.slice(0, 10).map(order => `- ${order.id}: from «${flatOf(order.data.proposedBy.title || order.data.proposedBy.sessionId)}»: ${previewOf(order.data.text)}`)
+      return `Not proposed: several sessions of ${folder} are waiting for an answer from this session. Propose it again with in_reply_to set to the id of the order it answers, or "none" if it answers none of them:\n${lines.join('\n')}`
+    }
+    const target = await askerOf(waiting[0], folder)
+    return target ? { target, order: waiting[0] } : undefined
+  }
+
+  // The session that proposed an order, or { gone } when the station no longer
+  // has it running in that room (ended, or moved to another one since);
+  // undefined when it cannot be read.
+  async function askerOf(order: OfficeDoc, folder: string): Promise<ReplyTarget | undefined> {
+    if (!io) return undefined
+    const askerId = String(order.data.proposedBy.sessionId)
     const reply = await callOffice(io, officeUrl, { action: 'get', collection: 'sessions', doc_id: askerId })
     const session = reply.isOk ? parseDocs(reply.text)[0] : undefined
-    if (session && session.data.state !== 'ended') return session
-    // Read but gone (ended, or no longer in the station): told, not hidden.
+    if (session && session.data.state !== 'ended' && session.data.folder === folder) return session
     if (!reply.isOk) return undefined
-    return { gone: { sessionId: askerId, title: String(session?.data.title ?? asker.data.proposedBy.title ?? '') } }
+    // A session now in another room is named as the order recorded it.
+    const title = session?.data.folder === folder ? session.data.title : undefined
+    return { gone: { sessionId: askerId, title: String(title ?? order.data.proposedBy.title ?? '') } }
+  }
+
+  // The order an answer was proposed for no longer waits for one. A failed
+  // write leaves it waiting, which only means the agent may be asked to choose.
+  async function markAnswered(orderId: string, answerId: string) {
+    if (!io) return
+    const read = await callOffice(io, officeUrl, { action: 'get', collection: 'orders', doc_id: orderId })
+    const order = read.isOk ? parseDocs(read.text)[0] : undefined
+    if (!order) return
+    await callOffice(io, officeUrl, { action: 'update', collection: 'orders', doc_id: orderId, data: { answeredAt: Date.now(), answeredBy: answerId }, if_version: order.version }).catch(() => undefined)
   }
 
   function refreshDesktopDetailsInBackground() {
