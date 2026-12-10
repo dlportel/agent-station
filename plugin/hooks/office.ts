@@ -72,11 +72,13 @@ const ARTIFACTS_TOOL = /^mcp__claude[-_]artifacts__([a-z_]+)$/
 const ARTIFACTS_PREFIX = 'mcp__claude-artifacts__'
 const ARTIFACTS_READS = new Set(['db_get', 'db_list', 'db_query', 'db_profiles', 'db_whoami', 'db_rules_get', 'db_usage'])
 const ARTIFACTS_PAGE_CHANGES: Record<string, string> = { publish_files: 'publish', publish_version: 'publish', artifact_delete: 'delete' }
-// A server tool is judged a read only when every word of its name is a read verb
-// or a plain noun; one unknown word (apply, import, sync...) makes it a change, so
+// A server tool is judged a read only when its name has a read verb and every other
+// word is one too or a plain noun; one unknown word (apply, import, sync...), or no
+// verb at all, makes it a change, so
 // a tool the guard does not know yet cannot replace a station page unchecked.
-const READ_NAME_WORDS = new Set(['get', 'read', 'list', 'search', 'find', 'query', 'view', 'show', 'whoami', 'info', 'history', 'usage', 'download', 'fetch',
-  'artifact', 'artifacts', 'file', 'files', 'version', 'versions', 'asset', 'assets', 'page', 'pages', 'comment', 'comments', 'type', 'types', 'profile', 'profiles'])
+const READ_VERBS = new Set(['get', 'read', 'list', 'search', 'find', 'query', 'view', 'show', 'whoami', 'download', 'fetch'])
+const READ_NOUNS = new Set(['info', 'history', 'usage', 'artifact', 'artifacts', 'file', 'files', 'version', 'versions', 'asset', 'assets', 'page', 'pages',
+  'comment', 'comments', 'type', 'types', 'profile', 'profiles'])
 const artifactsToolOf = (tool: unknown) => String(tool ?? '').match(ARTIFACTS_TOOL)?.[1]
 
 // Whether a tool reads or writes an artifact's database, through either tool.
@@ -86,7 +88,7 @@ export function isDataTool(tool: unknown): boolean {
 
 // A claude-artifacts slug as the canonical URL of its artifact, so the station's
 // guard reads it like any other: any form naming claude.ai/…/artifact/<id>
-// (with or without a scheme, a title, a query, percent-encoded) becomes that URL,
+// (with or without a scheme, a title or a query) becomes that URL,
 // and a bare id the URL it answers at. Anything else becomes '', which names no
 // artifact (see isUnplaced in dataCallView).
 function slugUrl(slug: unknown): string {
@@ -95,8 +97,11 @@ function slugUrl(slug: unknown): string {
   if (/^[A-Za-z0-9_-]+$/.test(text)) return `https://claude.ai/artifact/${text}`
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`)
-    const path = decodeURIComponent(parsed.pathname).match(/(\/code)?\/artifact\/[A-Za-z0-9_-]+/i)?.[0]
-    return /(^|\.)claude\.ai$/i.test(parsed.hostname) && path ? `https://claude.ai${path}` : ''
+    // The whole path must be the artifact's, optionally followed by one title segment, both as
+    // written and decoded: a path the server could read as another artifact stays unplaced, and is refused.
+    const shape = /^((\/code)?\/artifact\/[A-Za-z0-9_-]+)(\/[^/\\]*)?$/i
+    const path = parsed.pathname.match(shape)?.[1]
+    return /(^|\.)claude\.ai$/i.test(parsed.hostname) && path && shape.test(decodeURIComponent(parsed.pathname)) ? `https://claude.ai${path}` : ''
   } catch {
     return ''
   }
@@ -126,10 +131,10 @@ export function dataCallView(input: any): any {
   // a station page unchecked.
   if (!name.startsWith('db_')) {
     const words = name.split('_')
-    if (words.every(word => READ_NAME_WORDS.has(word))) return input
+    if (words.some(word => READ_VERBS.has(word)) && words.every(word => READ_VERBS.has(word) || READ_NOUNS.has(word))) return input
     return page(words.includes('delete') ? 'delete' : 'publish')
   }
-  const view: Record<string, unknown> = { tool: 'ArtifactData', url }
+  const view: Record<string, unknown> = { tool: 'ArtifactData', url, ...(url || !slug ? {} : { isUnplaced: true }) }
   if (ARTIFACTS_READS.has(name)) return { ...view, action: name === 'db_get' ? 'get' : name === 'db_query' ? 'query' : name === 'db_list' ? 'list' : 'profiles', ...(input?.path ? splitPath(input.path) : { collection: input?.collection }) }
   if (name === 'db_str_replace') return { ...view, action: 'str_replace', ...splitPath(input?.path), data: { [String(input?.field ?? '')]: input?.new_str ?? input?.newStr } }
   const ops = Array.isArray(input?.ops) ? input.ops : []

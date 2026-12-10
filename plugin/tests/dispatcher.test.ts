@@ -2694,11 +2694,17 @@ test('without ArtifactData the station is reached through the claude-artifacts s
     const read: any = await $.tool.call({ tool: `mcp__claude-artifacts__${tool}`, slug: OFFICE } as any)
     expect(String(read?.deny ?? '')).not.toContain('The user did not allow it')
   }
-  // A percent-encoded station is still the station, and a page slug the guard cannot place is refused.
-  for (const slug of ['claude.ai/%61rtifact/test-station', 'claude.ai/share/artifact/test-station', 'not a slug !!']) {
-    const odd: any = await $.tool.call({ tool: 'mcp__claude-artifacts__publish_files', slug } as any)
-    expect(String(odd?.deny ?? '')).toMatch(/did not allow|may not republish/)
+  // A page slug or a database slug the guard cannot place is refused, however close to the station it looks.
+  const odd = ['claude.ai/%61rtifact/test-station', 'claude.ai/share/artifact/test-station', 'claude.ai/artifact/other/..%2F..%2Fartifact%2Ftest-station', 'claude.ai/x/artifact/test-station', 'not a slug !!']
+  for (const slug of odd) {
+    const page: any = await $.tool.call({ tool: 'mcp__claude-artifacts__publish_files', slug } as any)
+    expect(String(page?.deny ?? '')).toMatch(/did not allow|may not republish/)
+    const data: any = await $.tool.call({ tool: 'mcp__claude-artifacts__db_write', slug, ops: [{ op: 'merge', path: 'sessions/local_app', data: { state: 'idle' }, ifVersion: 3 }] } as any)
+    expect(String(data?.deny ?? '')).toMatch(/did not allow|only accepts writes/)
   }
+  // A server tool whose name has no read verb is no read, even made of read nouns.
+  const nouns: any = await $.tool.call({ tool: 'mcp__claude-artifacts__artifact_files', slug: OFFICE } as any)
+  expect(String(nouns?.deny ?? '')).toContain('The user did not allow it')
   // A read word beside an unknown one is no read.
   for (const tool of ['artifact_apply_diff', 'artifact_import_list']) {
     const mixed: any = await $.tool.call({ tool: `mcp__claude-artifacts__${tool}`, slug: OFFICE } as any)

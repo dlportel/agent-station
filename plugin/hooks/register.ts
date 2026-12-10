@@ -699,6 +699,8 @@ export const register: Register = (on, options) => {
       if (isOwnStationPageChange(v)) return next(e)
       return { deny: 'Agents may not republish or delete a station page. Ask the user, or the station\'s coordination session, to do it.' }
     }
+    // A database write naming an artifact the guard cannot place could be the station's.
+    if (v.isUnplaced && !isOwnCall(e) && isArtifactDataWrite(v.tool, v)) return { deny: 'The station only accepts writes from the station page itself. Name the artifact by its slug or its claude.ai link.' }
     if (isOfficeCall(allKeys, v.tool, v)) {
       if (isOwnCall(e)) return next(e)
       // The agent may read the station but never write it: only the station
