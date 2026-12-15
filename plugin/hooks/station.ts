@@ -23,7 +23,9 @@ const FOLDER_ROOM_ID = /^[0-9a-f]{32}$/
 export const isFolderName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/.test(name)
 
 // What an agent is told about a room: its name and what its agent does.
-export type RoomInfo = { name?: string; description?: string }
+// autoAnswers: an answer to an order the room's session sent, and the user approved,
+// is delivered to that session without waiting for the user.
+export type RoomInfo = { name?: string; description?: string; autoAnswers?: boolean }
 
 // The language of everything the station says to people and agents: the page,
 // the map, the orders delivered and the coordination's notes. English unless the
@@ -157,6 +159,7 @@ function roomsOf(departments: unknown): Record<string, RoomInfo> {
     rooms[folder] = {
       name: typeof room.name === 'string' && room.name.trim() ? room.name.trim() : undefined,
       description: typeof room.description === 'string' && room.description.trim() ? room.description.trim().slice(0, 400) : undefined,
+      ...(room.autoAnswers === true ? { autoAnswers: true } : {}),
     }
   }
   return rooms

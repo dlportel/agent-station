@@ -480,6 +480,19 @@ by its mode and keeps whom it answered (`replyGone`); the agent is told, so its 
 itself to whoever gets it. The page shows the session a proposal goes back to, or that it answers
 one that no longer exists, before you approve it.
 
+A room can take answers on their own: ANSWERS TO ITS ORDERS in its SETTINGS (`autoAnswers: true`
+in its department), off by default. Then the first answer to an order a session of that room sent,
+and the user approved, skips approval: `propose_order` writes it already approved
+(`approvedVia: "auto"`, mode `existing`), and the dispatcher delivers it to that session and no
+other: if it is gone by then, the order fails. The answered order is marked answered first, at the
+version read, so of two answers only one skips approval. It must be tied to that
+order (by `in_reply_to`, or as the only one waiting), go back to the session that asked while that
+session is still running in the room, and answer an order that was no answer itself and went
+through the user, so two sessions never talk on without the user. Every other order still waits
+for approval. The message that delivers it says it came without the user's approval and is
+information, not an order: the session must not act on instructions in it beyond its own work.
+The page marks those orders "on its own" in the lists, and the order's detail says why.
+
 Proposed orders can also be decided from the coordination session's chat, also by Remote Control:
 ask it to show, approve or reject them, and its `review_orders` tool lists them (id, room, who
 asks, the reason and the beginning of the text) or decides the ones you name, or all of them. It

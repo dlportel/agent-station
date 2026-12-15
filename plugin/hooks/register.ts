@@ -93,7 +93,7 @@ const PROPOSAL_WATCH_MS = 24 * 60 * 60_000
 const PROPOSAL_READS_MAX = 8
 const PROPOSE_SPEC = {
   name: PROPOSE_TOOL_NAME,
-  description: 'Propose an order for the agent of another room of this station, for example to wake it after opening a handoff issue for it, or to return the result of an order this session received from another room. This is the only way to ask another room for work: never message its sessions directly. The order is not delivered until the user approves it in the station. Input: folder (the folder of the target room, as the station map lists it; to return a result, the folder of the room that asked), text (what the agent must do, or the result you return; include the issue link if there is one; at most 20000 characters, a longer order is refused whole, never cut), optional agent (a subagent of that room, only when the user asks for a particular one; otherwise that room chooses), optional mode (any | existing | new, default any), optional in_reply_to (the id of the order this one answers, as the message that delivered it gives it; "none" when it answers none), optional session_id (the station id of the session that must receive it), optional base (the branch the work must start from; by default, the branch the checkout of the room is on when the order is delivered), and reason (why you ask, at most 1000 characters). To answer an order this session received, pass its id as in_reply_to: the new order goes back to the session that sent that order; if that session is gone, to another session of the room. Without in_reply_to, it goes back to the session that asked only when one session of that room is waiting for an answer; when several are, nothing is proposed and the reply lists their orders to choose from. The coordination session only hands orders out: never ask it to forward work or results.',
+  description: 'Propose an order for the agent of another room of this station, for example to wake it after opening a handoff issue for it, or to return the result of an order this session received from another room. This is the only way to ask another room for work: never message its sessions directly. The order is not delivered until the user approves it in the station, except the first answer to an order the user approved, which goes at once to the session that asked when its room allows it. Input: folder (the folder of the target room, as the station map lists it; to return a result, the folder of the room that asked), text (what the agent must do, or the result you return; include the issue link if there is one; at most 20000 characters, a longer order is refused whole, never cut), optional agent (a subagent of that room, only when the user asks for a particular one; otherwise that room chooses), optional mode (any | existing | new, default any), optional in_reply_to (the id of the order this one answers, as the message that delivered it gives it; "none" when it answers none), optional session_id (the station id of the session that must receive it), optional base (the branch the work must start from; by default, the branch the checkout of the room is on when the order is delivered), and reason (why you ask, at most 1000 characters). To answer an order this session received, pass its id as in_reply_to: the new order goes back to the session that sent that order; if that session is gone, to another session of the room. Without in_reply_to, it goes back to the session that asked only when one session of that room is waiting for an answer; when several are, nothing is proposed and the reply lists their orders to choose from. The coordination session only hands orders out: never ask it to forward work or results.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1489,7 +1489,19 @@ export const register: Register = (on, options) => {
     const gone = found && 'gone' in found.target ? found.target.gone : undefined
     const target = found && !('gone' in found.target) ? found.target : undefined
     const answered = found?.order
-    const orderId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    // An answer goes without the user's approval only when it closes a question the
+    // user approved: the first answer to an order that was no answer itself, back to
+    // the live session that asked, in a room that allows it. Anything else waits.
+    // The order is marked answered first, at the version read, so of two answers
+    // only one can claim it.
+    const now = Date.now()
+    const orderId = `p_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+    // The room's choice is read again here, not taken from the copy this session keeps,
+    // so turning it off takes effect at once; a failed read leaves the answer proposed.
+    const isAutoAnswer = !!(answered && target && station?.rooms[folder]?.autoAnswers === true
+      && !answered.data.inReplyTo && !answered.data.answeredAt && answered.data.approvedVia !== 'auto')
+      && (await readStationConfig(io, officeUrl).catch(() => undefined))?.rooms[folder]?.autoAnswers === true
+      && (await callOffice(io, officeUrl, { action: 'update', collection: 'orders', doc_id: answered!.id, data: { answeredAt: now, answeredBy: orderId }, if_version: answered!.version }).catch(() => undefined))?.isOk === true
     const reply = await callOffice(io, officeUrl, {
       action: 'set',
       collection: 'orders',
@@ -1498,7 +1510,8 @@ export const register: Register = (on, options) => {
         text,
         folder,
         agent: input.agent ? String(input.agent) : null,
-        mode,
+        // An answer that skipped approval goes to the session that asked or to none.
+        mode: isAutoAnswer ? 'existing' : mode,
         model: null,
         sessionId: target?.id ?? null,
         machine: target ? String(target.data.machine ?? '') || null : null,
@@ -1506,14 +1519,16 @@ export const register: Register = (on, options) => {
         replyGone: gone ?? null,
         inReplyTo: answered?.id ?? null,
         base,
-        status: 'proposed',
+        status: isAutoAnswer ? 'pending' : 'proposed',
+        ...(isAutoAnswer ? { approvedAt: now, approvedVia: 'auto' } : {}),
         reason,
         proposedBy: { sessionId: docId, title: report.title ?? '', folder: report.folder ?? '' },
-        createdAt: Date.now(),
+        createdAt: now,
       },
     })
     if (!reply.isOk) return `The order could not be proposed: ${reply.text.slice(0, 200)}`
-    if (answered) await markAnswered(answered.id, orderId)
+    if (answered && !isAutoAnswer) await markAnswered(answered.id, orderId)
+    if (isAutoAnswer) return `Answer sent: it answers the order ${answered!.id}, which the user approved, so the station delivers it to the session «${String(target!.data.title || target!.id)}» without waiting for the user.`
     // A card never replaces another order's: tool_use_id comes with the call's input.
     const toolUseId = String(input.tool_use_id ?? '')
     const cards = /^[A-Za-z0-9_-]{1,128}$/.test(toolUseId) && io.readProposalCards ? await io.readProposalCards().catch(() => undefined) : undefined

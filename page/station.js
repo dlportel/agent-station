@@ -545,7 +545,7 @@ function knownModels() {
 const demo = { sessions: [], orders: [], phase: null, sleepy: false, n: 0 };
 // This page's version, the engine's: the sync refuses a page whose version is
 // not the engine's, so the header always says which one is published.
-const PAGE_VERSION = "1.2.113";
+const PAGE_VERSION = "1.2.114";
 // How this viewer wants the page drawn (CONFIGURE, VIEW), kept in their
 // browser, since each screen wants its own: the bridge's and the station's
 // sizes ("auto" or a fixed zoom, texts included), the dialogs' size, the
@@ -967,7 +967,7 @@ function orderMeta(o) {
 }
 function orderRow(o, now, onOpen) {
   const meta = orderMeta(o);
-  const to = `${deptOf(o.folder).name} · ${o.deliveredTitle || tr(({ any: "a free one", existing: "free only", new: "new session" })[o.mode] || "") || ""}`;
+  const to = `${deptOf(o.folder).name} · ${o.deliveredTitle || tr(({ any: "a free one", existing: "free only", new: "new session" })[o.mode] || "") || ""}${o.approvedVia === "auto" ? ` · ${tr("on its own")}` : ""}`;
   return el("div", { class: "order-row clickable", role: "button", tabindex: "0", title: tr("See the whole order"), onclick: onOpen || (() => openOrderDetail(o.id)) },
     el("span", { class: "dotlbl", style: { color: meta.color } }, el("i", { style: { background: meta.color } }), meta.label),
     el("span", { class: "txt", style: { color: "#e6ebf2" }, text: o.text || "" }),
@@ -2373,7 +2373,7 @@ const when = ms => ms ? new Date(ms).toLocaleString(locale(), { day: "2-digit", 
 // any other order only to read.
 // The coordination session marks the orders it decided: from its chat
 // (review_orders) or from its orders pane.
-const VIA_LABELS = { chat: "from the chat of the coordination session", panel: "from the orders pane of the coordination session" };
+const VIA_LABELS = { chat: "from the chat of the coordination session", panel: "from the orders pane of the coordination session", auto: "on its own: it answers an order you approved" };
 const decidedVia = (time, via) => time && VIA_LABELS[via] ? `${time} · ${tr(VIA_LABELS[via])}` : time;
 function openOrderDetail(id) {
   const o = orders.find(x => x.id === id); if (!o) return;
@@ -2889,6 +2889,10 @@ function roomCard(r, k) {
       el("label", { class: "field", for: `cfg-folder-${k}`, title: tr("The room's identifier, which the agents use. Left empty, it is the repo's name; change it only if two repos share a name.") }, el("span", {}, tr("FOLDER (optional)")), folderInput),
       el("label", { class: "field", for: `cfg-place-${k}` }, el("span", {}, tr("PLACE")), placeInput),
       el("label", { class: "field", for: `cfg-does-${k}`, style: { gridColumn: "1 / -1" } }, el("span", {}, tr("WHAT ITS AGENT DOES (the station's agents read it)")), doesInput),
+      // Only an answer to an order this room's session sent, which the user approved, ever goes alone.
+      el("label", { class: "field", for: `cfg-answers-${k}`, style: { gridColumn: "1 / -1" }, title: tr("An answer to an order a session of this room sent, and you approved, reaches that session without your approval. Every other order still waits for you.") }, el("span", {}, tr("ANSWERS TO ITS ORDERS")),
+        el("select", { id: `cfg-answers-${k}`, onchange: e => change("autoAnswers", e.target.value === "auto" ? true : undefined) },
+          [["ask", "Wait for my approval"], ["auto", "Delivered on their own"]].map(([v, text]) => { const o = el("option", { value: v, text: tr(text) }); if ((v === "auto") === ((s.autoAnswers ?? d.autoAnswers) === true)) o.selected = true; return o; }))),
       select(`cfg-body-${k}`, "ROBOT SILHOUETTE", Object.entries(BODY_LABELS), s.body ?? d.body, v => change("body", v)),
       select(`cfg-chassis-${k}`, "CHASSIS COLOUR", Object.entries(CHASSIS_LABELS), s.chassis ?? d.chassis, v => change("chassis", v)),
       select(`cfg-antenna-${k}`, "ANTENNA", Object.entries(ANTENNA_LABELS), s.antenna ?? d.antenna, v => change("antenna", v)),
@@ -3867,6 +3871,12 @@ const ES = {
   "Check your handoffs": "Revisa tus encargos",
   "Check your pending handoffs (the open issues of your repo) and take the most urgent one.": "Revisa tus encargos pendientes (las issues abiertas de tu repo) y atiende el más prioritario.",
   "ISSUES": "ISSUES",
+  "ANSWERS TO ITS ORDERS": "RESPUESTAS A SUS ÓRDENES",
+  "Wait for my approval": "Esperan mi aprobación",
+  "Delivered on their own": "Se entregan solas",
+  "An answer to an order a session of this room sent, and you approved, reaches that session without your approval. Every other order still waits for you.": "Una respuesta a una orden que envió una sesión de esta sala, y que tú aprobaste, llega a esa sesión sin tu aprobación. Las demás órdenes siguen esperándote.",
+  "on its own: it answers an order you approved": "sola: responde a una orden que aprobaste",
+  "on its own": "sola",
   "YES": "SÍ",
   "NO": "NO",
   "Show this repo's open issues on the station": "Mostrar en la estación las issues abiertas de este repo",

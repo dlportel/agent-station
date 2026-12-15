@@ -28,11 +28,11 @@ const REMOTES: Record<string, string> = {
 }
 
 // The station answers config/departments; every other call goes to `handle`.
-function stubStation(on: any, handle: (e: any) => any = () => ({ result: { text: 'The document is now at version 1.' } })) {
+function stubStation(on: any, handle: (e: any) => any = () => ({ result: { text: 'The document is now at version 1.' } }), config: any = STATION) {
   withoutArtifactsServer(on)
   on('tool.call', { tool: 'ArtifactData' }, (_$: any, e: any) => {
     if (e.action === 'get' && e.collection === 'config' && e.doc_id === 'departments') {
-      return { result: { text: `1 document\n${JSON.stringify({ id: 'departments', data: STATION, version: 1 })}` } } as any
+      return { result: { text: `1 document\n${JSON.stringify({ id: 'departments', data: config, version: 1 })}` } } as any
     }
     return handle(e)
   })
@@ -677,6 +677,89 @@ test('a reply goes to the session that sent the order it answers, never to whoev
   await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Again', reason: 'Reply', in_reply_to: 'o_query' } as any)
   await clock.advance(1_000)
   expect(proposals().pop()?.data).toMatchObject({ sessionId: null, replyTo: null, replyGone: { sessionId: 'local_query' } })
+})
+
+test('an answer to an approved order goes on its own to the session that asked, when its room allows it', { options }, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on, 'test-session-legal')
+  on('tool.register' as any, () => ({ value: { tool: 'mcp__agent-station__propose_order' } }))
+  const sessions: Record<string, any> = { local_query: { folder: 'app', machine: 'PC2', state: 'idle', title: 'Big Query' } }
+  const received = [
+    { id: 'o_query', data: { deliveredTo: 'test-session-legal', deliveredAt: 1, approvedAt: 1, text: 'Can we store these events?', proposedBy: { sessionId: 'local_query', title: 'Big Query', folder: 'app' } }, version: 1 },
+    { id: 'o_auto', data: { deliveredTo: 'test-session-legal', deliveredAt: 2, approvedVia: 'auto', text: 'An answer', proposedBy: { sessionId: 'local_query', title: 'Big Query', folder: 'app' } }, version: 1 },
+  ]
+  const writes: any[] = []
+  const config = { ...STATION, departments: { ...STATION.departments, app: { ...STATION.departments.app, autoAnswers: true } } }
+  stubStation(on, e => {
+    if (e.action === 'get' && e.collection === 'orders') {
+      const doc = received.find(d => d.id === e.doc_id)
+      return { result: { text: doc ? `1 document\n${JSON.stringify(doc)}` : 'No documents matched' } }
+    }
+    if (e.action === 'get' && e.collection === 'sessions') {
+      const data = sessions[e.doc_id]
+      return { result: { text: data ? `1 document\n${JSON.stringify({ id: e.doc_id, data, version: 1 })}` : 'No documents matched' } }
+    }
+    writes.push(e)
+    if (e.action === 'update' && e.collection === 'orders') {
+      const doc = received.find(d => d.id === e.doc_id)
+      if (doc) doc.data = { ...doc.data, ...e.data }
+    }
+    return { result: { text: `The document is now at version ${writes.length}.` } }
+  }, config)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
+  await clock.advance(30_000)
+  const proposals = () => writes.filter(w => w.collection === 'orders' && w.action === 'set')
+
+  // The first answer to the order the user approved goes at once, marked as such.
+  const sent: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes, with consent', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ status: 'pending', approvedVia: 'auto', mode: 'existing', sessionId: 'local_query', inReplyTo: 'o_query' })
+  expect(JSON.stringify(sent)).toContain('without waiting for the user')
+
+  // A second answer to the same order waits for the user.
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'One more thing', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ status: 'proposed' })
+  expect(proposals().at(-1)?.data.approvedVia).toBeUndefined()
+
+  // An answer to an order that went on its own waits too, so two sessions never talk on without the user.
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Thanks', reason: 'Reply', in_reply_to: 'o_auto' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ status: 'proposed' })
+
+  // Turned off in the station, it waits at once, whatever copy of the config this session keeps.
+  received[0].data.answeredAt = undefined as any
+  config.departments.app.autoAnswers = false
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'After the switch', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ status: 'proposed' })
+  config.departments.app.autoAnswers = true
+
+  // An answer whose asker is gone goes to the room, so it waits.
+  received[0].data.answeredAt = undefined as any
+  sessions.local_query = { ...sessions.local_query, state: 'ended' }
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Late answer', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(proposals().pop()?.data).toMatchObject({ status: 'proposed', replyGone: { sessionId: 'local_query' } })
+})
+
+test('an answer waits for the user when the asking room does not allow answers on their own', { options }, async ($, on) => {
+  const clock = mock.clock(on)
+  stubSession(on, 'test-session-legal')
+  on('tool.register' as any, () => ({ value: { tool: 'mcp__agent-station__propose_order' } }))
+  const order = { id: 'o_query', data: { deliveredTo: 'test-session-legal', deliveredAt: 1, text: 'Can we?', proposedBy: { sessionId: 'local_query', title: 'Big Query', folder: 'app' } }, version: 1 }
+  const writes: any[] = []
+  stubStation(on, e => {
+    if (e.action === 'get' && e.collection === 'orders') return { result: { text: `1 document\n${JSON.stringify(order)}` } }
+    if (e.action === 'get' && e.collection === 'sessions') return { result: { text: `1 document\n${JSON.stringify({ id: e.doc_id, data: { folder: 'app', state: 'idle', title: 'Big Query' }, version: 1 })}` } }
+    writes.push(e)
+    return { result: { text: `The document is now at version ${writes.length}.` } }
+  })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/x.md' } as any)
+  await clock.advance(30_000)
+  await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  await clock.advance(1_000)
+  expect(writes.filter(w => w.action === 'set').pop()?.data).toMatchObject({ status: 'proposed', inReplyTo: 'o_query' })
 })
 
 test('propose_order with no order received from that department lets the station choose', { options }, async ($, on) => {

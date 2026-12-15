@@ -8,7 +8,7 @@
   const now = Date.now();
   // What the page changed in a session (disconnecting it) stays on top of its made-up fields.
   const sessionPatches = {};
-  const session = (id, folder, state, model, extra) => ({ id, data: () => ({ folder, title: id, state, model, lastEventAt: now - 20000, startedAt: now - 3600000, machine: "LAPTOP", modVersion: "1.2.113", drones: [], ...extra, ...sessionPatches[id] }) });
+  const session = (id, folder, state, model, extra) => ({ id, data: () => ({ folder, title: id, state, model, lastEventAt: now - 20000, startedAt: now - 3600000, machine: "LAPTOP", modVersion: "1.2.114", drones: [], ...extra, ...sessionPatches[id] }) });
   const sessions = [
     session("web-1", "web", "working", "claude-opus-5-5", { title: "Pricing page redesign", tool: "Edit", detail: "pricing.astro" }),
     session("web-2", "web", "waiting", "claude-sonnet-5-5", { title: "Blog images", waitKind: "permission", tool: "Bash", detail: "npm" }),
@@ -29,6 +29,7 @@
     order("p_demo", proposal),
     order("o1", { text: "Update the changelog for 2.4", folder: "docs", mode: "any", status: "delivered", createdAt: now - 3600000, deliveredAt: now - 3500000, finishedAt: now - 3300000, deliveredTo: "docs-1", deliveredTitle: "Getting started guide" }),
     order("o2", { text: "Review the pricing copy", folder: "web", mode: "any", status: "delivered", createdAt: now - 1800000, approvedAt: now - 1750000, approvedVia: "chat", deliveredAt: now - 1700000, deliveredTo: "web-1", deliveredTitle: "Pricing page redesign", model: "claude-opus-5-5" }),
+    order("o3", { text: "Yes: the 2.4 changelog lists the new prices, under Billing.", folder: "web", mode: "any", status: "delivered", createdAt: now - 1200000, approvedAt: now - 1200000, approvedVia: "auto", inReplyTo: "o_ask", reason: "Answers whether the changelog mentions the new prices", proposedBy: { sessionId: "docs-1", title: "Getting started guide", folder: "docs" }, deliveredAt: now - 1150000, deliveredTo: "web-1", deliveredTitle: "Pricing page redesign" }),
   ];
   // The demo's dispatcher never stops: its lease stays fresh however long the page is open.
   const dispatchers = [{ id: "LAPTOP", data: () => ({ sessionId: "coord-1", machine: "LAPTOP", heartbeatAt: now + 7 * 864e5 }) }];
