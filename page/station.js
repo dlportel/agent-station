@@ -545,7 +545,7 @@ function knownModels() {
 const demo = { sessions: [], orders: [], phase: null, sleepy: false, n: 0 };
 // This page's version, the engine's: the sync refuses a page whose version is
 // not the engine's, so the header always says which one is published.
-const PAGE_VERSION = "1.2.112";
+const PAGE_VERSION = "1.2.113";
 // How this viewer wants the page drawn (CONFIGURE, VIEW), kept in their
 // browser, since each screen wants its own: the bridge's and the station's
 // sizes ("auto" or a fixed zoom, texts included), the dialogs' size, the
@@ -2643,7 +2643,7 @@ function assignHandoff(folder, i) {
       n: i.number, title: i.title || tr("untitled"), link,
       mark: isMarkCommand(handoffs.marks?.[folder]) ? String(handoffs.marks[folder]).replaceAll("<n>", String(i.number)) : tr("add the label \"Doing\" to the issue and remove \"To Do\""),
       view: isViewCommand(handoffs.views?.[folder]) ? String(handoffs.views[folder]).replace("<n>", String(Number(i.number))) : `gh issue view ${Number(i.number)}`,
-      finish: tr("When its work is done, remove Doing and finish it as this project's instructions say: with its own label for work that waits to reach production, or by closing it with the commit or the pull or merge request that solves it."),
+      finish: tr("When its work is done, finish it as this project's instructions say: they may keep Doing alongside a label of their own for work that waits to reach production. If they say nothing, remove Doing and close it with the commit or the pull or merge request that solves it."),
     }),
   };
   renderModal();
@@ -3671,7 +3671,7 @@ const ES = {
   "On Hold only": "Solo On Hold",
   "On Hold: it cannot be started now": "On Hold: no se puede empezar ahora",
   "To Do: nobody on it yet": "To Do: nadie lo lleva todavía",
-  "When its work is done, remove Doing and finish it as this project's instructions say: with its own label for work that waits to reach production, or by closing it with the commit or the pull or merge request that solves it.": "Cuando su trabajo esté terminado, quita Doing y termínalo como digan las instrucciones de este proyecto: con su propia etiqueta para el trabajo que espera a llegar a producción, o cerrándolo con el commit o la pull o merge request que lo resuelve.",
+  "When its work is done, finish it as this project's instructions say: they may keep Doing alongside a label of their own for work that waits to reach production. If they say nothing, remove Doing and close it with the commit or the pull or merge request that solves it.": "Cuando su trabajo esté terminado, termínalo como digan las instrucciones de este proyecto, que pueden mantener Doing junto a una etiqueta propia para el trabajo que espera a llegar a producción. Si no dicen nada, quita Doing y ciérralo con el commit o la pull o merge request que lo resuelve.",
   "Take the handoff #{n} \"{title}\" of this repo{link}. Before anything else, mark it Doing: {mark}. Then read it with {view} and do what it asks. {finish} If you leave it unfinished, put it back to To Do and remove Doing. If anything is unclear, ask me before you start.": "Coge el encargo #{n} «{title}» de este repo{link}. Antes de nada, márcalo Doing: {mark}. Después léelo con {view} y haz lo que pide. {finish} Si lo dejas a medias, vuelve a ponerlo en To Do y quita Doing. Si algo no está claro, pregúntame antes de empezar.",
   "add the label \"Doing\" to the issue and remove \"To Do\"": "añade a la issue la etiqueta «Doing» y quita «To Do»",
   "OPEN": "ABIERTO",

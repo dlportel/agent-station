@@ -1723,8 +1723,10 @@ test('the map tells a room that its handoffs are its repo\'s open issues, how to
   expect(app).toContain("Your room's handoffs are the open issues of its repo, `github.com/acme/app-repo`")
   expect(app).toContain('`gh issue list --repo acme/app-repo`')
   expect(app).toContain('mark it `Doing` (`<n>` is its number): `gh issue edit <n> --repo acme/app-repo --add-label "Doing" --remove-label "To Do"`')
-  // What comes once the work is done is the project's own: the station only says to remove Doing.
-  expect(app).toContain("When its work is done, remove `Doing` and finish it as your project's own instructions say")
+  // What comes once the work is done is the project's own, which may keep Doing beside a label of its own.
+  expect(app).toContain("When its work is done, finish it as your project's own instructions say: they may keep `Doing`")
+  expect(app).toContain('If they say nothing, remove `Doing` and close the issue')
+  expect(app).toContain("A handoff's state is one of these labels, never two:")
   expect(app).not.toContain('Pending production')
   expect(app).toContain('One with `Doing`, `On Hold` or someone assigned is not free: do not start it.')
   // How to put one On Hold, and to say why.

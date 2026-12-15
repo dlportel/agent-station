@@ -25,12 +25,13 @@ proposed it, and over a handoff's number, title, description, room, who asked an
 built from the data the page already has, so it needs no extra reads. On the bridge, OPEN HANDOFFS
 shows the five newest of each room and a link to the rest.
 
-A handoff's state while it is open is one label at most, the same in every station: `To Do` while
+A handoff's state while it is open is one of three labels, never two, the same in every station: `To Do` while
 nobody is on it, as a new issue starts, `Doing` while someone or a session works on it, and
-`On Hold` while it cannot be started. What
-comes once its work is done belongs to each project's own instructions, not to the station: a label
-of the team's own for work that waits to reach production (such as `Pending production`), which the
-page shows as one more of the handoff's labels, or closing the issue. The page shows a handoff as
+`On Hold` while it cannot be started. A project may add labels of its own beside them. What
+comes once its work is done belongs to each project's own instructions, not to the station: they may
+keep `Doing` alongside a label of the team's own for work that waits to reach production (such as
+`Pending production`), which the page shows as one more of the handoff's labels; when they say
+nothing, the agent removes `Doing` and closes the issue. The page shows a handoff as
 DOING when any of these holds: an order of the station made from it (`handoff.number` on the order) is
 pending, waiting for its click, being picked up or delivered; its issue has `Doing`, or a name
 teams give it (`in progress`, `wip`, `working`, `en curso`, `en progreso`, with or without a
@@ -255,8 +256,9 @@ It also tells the session what handoffs are for its own room: the open issues of
 "review the pending handoffs" means those issues, with the command that lists them on the repo's
 host; its states (`To Do`, and `Doing`, which with someone assigned means it is taken and not to
 be started); the command that marks one `Doing` and removes `To Do` before the agent starts it
-without a station order; and, once its work is done, to remove `Doing` and finish it as the
-project's own instructions say. Each room's command to open a handoff adds the label `To Do`. A room whose repo is
+without a station order; and, once its work is done, to finish it as the project's own
+instructions say, which may keep `Doing` beside a label of their own, or else to remove `Doing` and
+close the issue. Each room's command to open a handoff adds the label `To Do`. A room whose repo is
 on a host without issues, or whose issues the station does not show (ISSUES: NO), gets none of it.
 
 The map goes out again whenever the session loads its plugins anew (`/reload-plugins`, an update,
@@ -559,8 +561,8 @@ and asks for the work with an order meanwhile, never writing a token anywhere. A
 opened from the list on the bridge or the full list, has **ASSIGN TO AN AGENT**: it
 opens the order form for that department, filled in with the instruction to mark the issue
 `Doing` first (with its host's command, which the dispatcher keeps in `config/handoffs` as
-`marks`), read the issue with its host's command and handle it, and then remove `Doing` and
-finish it as the project's own instructions say; left unfinished, it goes back to `To Do`; the user picks the agent, the session and the model, and the order keeps the issue it
+`marks`), read the issue with its host's command and handle it, and then finish it as the
+project's own instructions say, which may keep `Doing`, or else remove `Doing` and close it; left unfinished, it goes back to `To Do`; the user picks the agent, the session and the model, and the order keeps the issue it
 came from (`handoff`).
 `/coordinator <message>` sends a note to the station's coordination session on the same machine.
 
