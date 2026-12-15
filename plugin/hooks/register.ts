@@ -1509,7 +1509,8 @@ export const register: Register = (on, options) => {
       data: {
         text,
         folder,
-        agent: input.agent ? String(input.agent) : null,
+        // An answer that skipped approval carries no instruction of the station's, such as a subagent to use.
+        agent: input.agent && !isAutoAnswer ? String(input.agent) : null,
         // An answer that skipped approval goes to the session that asked or to none.
         mode: isAutoAnswer ? 'existing' : mode,
         model: null,

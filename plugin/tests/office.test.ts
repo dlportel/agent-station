@@ -711,9 +711,9 @@ test('an answer to an approved order goes on its own to the session that asked, 
   const proposals = () => writes.filter(w => w.collection === 'orders' && w.action === 'set')
 
   // The first answer to the order the user approved goes at once, marked as such.
-  const sent: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes, with consent', reason: 'Reply', in_reply_to: 'o_query' } as any)
+  const sent: any = await $.tool.call({ tool: 'mcp__agent-station__propose_order', folder: 'app', text: 'Yes, with consent', reason: 'Reply', in_reply_to: 'o_query', agent: 'deployer' } as any)
   await clock.advance(1_000)
-  expect(proposals().pop()?.data).toMatchObject({ status: 'pending', approvedVia: 'auto', mode: 'existing', sessionId: 'local_query', inReplyTo: 'o_query' })
+  expect(proposals().pop()?.data).toMatchObject({ status: 'pending', approvedVia: 'auto', mode: 'existing', agent: null, sessionId: 'local_query', inReplyTo: 'o_query' })
   expect(JSON.stringify(sent)).toContain('without waiting for the user')
 
   // A second answer to the same order waits for the user.
